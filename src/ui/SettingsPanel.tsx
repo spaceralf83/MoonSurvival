@@ -1,15 +1,25 @@
 import { useEffect } from 'preact/hooks';
 import { QUALITY_PRESETS, type QualityLevel } from '../config/qualityPresets';
+import type { ControlMode } from '../input/InputManager';
 import { useStore } from '../state/useStore';
 import { requestPersistentStorage, triggerPwaInstall } from '../pwa/registerPwa';
 
 const PRESET_ORDER: QualityLevel[] = ['low', 'medium', 'high'];
+const CONTROL_MODES: ReadonlyArray<{ id: ControlMode; label: string }> = [
+  { id: 'auto', label: 'Automatisch' },
+  { id: 'desktop', label: 'Desktop' },
+  { id: 'touch', label: 'Touch Dual-Stick' },
+];
 
 export function SettingsPanel() {
   const settingsOpen = useStore((s) => s.settingsOpen);
   const setSettingsOpen = useStore((s) => s.setSettingsOpen);
   const quality = useStore((s) => s.quality);
   const setQuality = useStore((s) => s.setQuality);
+  const controlMode = useStore((s) => s.controlMode);
+  const setControlMode = useStore((s) => s.setControlMode);
+  const lookSensitivity = useStore((s) => s.lookSensitivity);
+  const setLookSensitivity = useStore((s) => s.setLookSensitivity);
   const backend = useStore((s) => s.backend);
   const rendererInfo = useStore((s) => s.rendererInfo);
   const storage = useStore((s) => s.storage);
@@ -30,7 +40,7 @@ export function SettingsPanel() {
 
   return (
     <div
-      class="safe-area-hud fixed inset-0 z-20 flex items-center justify-center bg-black/55 backdrop-blur-xs pointer-events-auto"
+      class="safe-area-hud fixed inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-xs pointer-events-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setSettingsOpen(false);
@@ -47,7 +57,7 @@ export function SettingsPanel() {
             <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
               System & Grafik
             </h2>
-            <p class="text-xs text-slate-400">Cross-Device Presets & Offline-PWA</p>
+            <p class="text-xs text-slate-400">Cross-Device Presets, Steuerung & Offline-PWA</p>
           </div>
           <button
             type="button"
@@ -56,6 +66,46 @@ export function SettingsPanel() {
           >
             ✕
           </button>
+        </div>
+
+        {/* Control Mode & Sensitivity */}
+        <div class="mt-4">
+          <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
+            Steuerung
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            {CONTROL_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setControlMode(m.id)}
+                class={`min-h-[36px] rounded-lg border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                  controlMode === m.id
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div class="mt-3 flex items-center justify-between text-xs text-slate-300">
+            <label htmlFor="look-sensitivity" class="text-slate-400">
+              Kamera-Sensitivität
+            </label>
+            <span class="font-mono text-sky-300">{lookSensitivity.toFixed(2)}×</span>
+          </div>
+          <input
+            id="look-sensitivity"
+            type="range"
+            min="0.4"
+            max="2.2"
+            step="0.1"
+            value={lookSensitivity}
+            onInput={(e) => setLookSensitivity(Number((e.currentTarget as HTMLInputElement).value))}
+            class="mt-1 w-full accent-sky-400 cursor-pointer"
+          />
         </div>
 
         {/* Quality Presets */}

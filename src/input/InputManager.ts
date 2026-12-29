@@ -1,0 +1,303 @@
+export type ControlMode = 'auto' | 'desktop' | 'touch';
+
+export interface InputFrame {
+  /** Strafe axis in [-1, 1] (-1 = left, +1 = right). */
+  moveX: number;
+  /** Forward axis in [-1, 1] (-1 = backward, +1 = forward). */
+  moveZ: number;
+  /** Accumulated yaw look delta in radians for this frame. */
+  lookYaw: number;
+  /** Accumulated pitch look delta in radians for this frame. */
+  lookPitch: number;
+  /** Sprint / lunar lope modifier. */
+  sprint: boolean;
+  /** Edge-triggered jump press (true for 1 frame on press). */
+  jumpJustPressed: boolean;
+  /** Held jump / EVA jetpack boost state. */
+  jumpHeld: boolean;
+  /** Edge-triggered helmet spotlight toggle. */
+  toggleLampJustPressed: boolean;
+}
+
+/**
+ * Resolves whether touch HUD controls should be displayed for a given control mode.
+ */
+export function resolveTouchControlsEnabled(
+  mode: ControlMode,
+  isCoarsePointer?: boolean,
+): boolean {
+  if (mode === 'touch') return true;
+  if (mode === 'desktop') return false;
+  if (typeof isCoarsePointer === 'boolean') return isCoarsePointer;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  }
+  return false;
+}
+
+/**
+ * Cross-device input abstraction merging Desktop (Pointer Lock + Keyboard + Mouse drag fallback),
+ * Gamepad API, and Mobile/Tablet virtual Dual-Stick touch inputs into a single InputFrame.
+ */
+export class InputManager {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly keys = new Set<string>();
+  private pointerLocked = false;
+  private mouseDragActive = false;
+  private lastMouseX = 0;
+  private lastMouseY = 0;
+
+  // Accumulated look deltas (radians) cleared on every sample()
+  private accumYaw = 0;
+  private accumPitch = 0;
+
+  // Edge triggers
+  private jumpQueued = false;
+  private lampQueued = false;
+  private prevGamepadJump = false;
+  private prevGamepadLamp = false;
+
+  // Virtual touch controls state
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchSprint = false;
+  private touchJumpHeld = false;
+
+  private sensitivity = 1.0;
+  private enabled = true;
+  private onPointerLockChangeCb: ((locked: boolean) => void) | null = null;
+
+  constructor(canvas: HTMLCanvasElement, onPointerLockChange?: (locked: boolean) => void) {
+    this.canvas = canvas;
+    this.onPointerLockChangeCb = onPointerLockChange ?? null;
+    this.bindEvents();
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent) => {
+    if (!this.enabled) return;
+    const code = e.code;
+
+    if (code === 'Space' && !this.keys.has('Space')) {
+      this.jumpQueued = true;
+    }
+    if (code === 'KeyF' && !this.keys.has('KeyF')) {
+      this.lampQueued = true;
+    }
+
+    this.keys.add(code);
+
+    // Prevent page scroll when using arrow keys or Space while playing
+    if (code === 'Space' || code.startsWith('Arrow')) {
+      e.preventDefault();
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private readonly onWindowBlur = () => {
+    this.keys.clear();
+    this.mouseDragActive = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.touchSprint = false;
+    this.touchJumpHeld = false;
+  };
+
+  private readonly onPointerLockChange = () => {
+    this.pointerLocked = document.pointerLockElement === this.canvas;
+    this.onPointerLockChangeCb?.(this.pointerLocked);
+  };
+
+  private readonly onMouseDown = (e: MouseEvent) => {
+    if (!this.enabled) return;
+    if (e.button === 0 && !this.pointerLocked) {
+      // Request Pointer Lock on desktop mouse click; also allow drag-look fallback if blocked
+      this.mouseDragActive = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      if (typeof this.canvas.requestPointerLock === 'function') {
+        try {
+          const maybePromise = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {
+              // Ignore rejected pointer lock (e.g. sandboxed iframe or rapid ESC)
+            });
+          }
+        } catch {
+          // Ignore synchronous pointer lock errors
+        }
+      }
+    }
+  };
+
+  private readonly onMouseUp = () => {
+    this.mouseDragActive = false;
+  };
+
+  private readonly onMouseMove = (e: MouseEvent) => {
+    if (!this.enabled) return;
+    const baseRadPerPx = 0.0022 * this.sensitivity;
+
+    if (this.pointerLocked) {
+      // Clamp extreme spikes that occasionally occur on pointer-lock re-entry
+      const dx = Math.max(-180, Math.min(180, e.movementX));
+      const dy = Math.max(-180, Math.min(180, e.movementY));
+      this.accumYaw += dx * baseRadPerPx;
+      this.accumPitch += dy * baseRadPerPx;
+    } else if (this.mouseDragActive) {
+      const dx = e.clientX - this.lastMouseX;
+      const dy = e.clientY - this.lastMouseY;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      this.accumYaw += dx * baseRadPerPx * 1.4;
+      this.accumPitch += dy * baseRadPerPx * 1.4;
+    }
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    this.canvas.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('mousemove', this.onMouseMove);
+  }
+
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.keys.clear();
+      this.mouseDragActive = false;
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      this.touchJumpHeld = false;
+      if (this.pointerLocked && typeof document.exitPointerLock === 'function') {
+        document.exitPointerLock();
+      }
+    }
+  }
+
+  public setSensitivity(sensitivity: number): void {
+    this.sensitivity = Math.max(0.25, Math.min(2.5, sensitivity));
+  }
+
+  public isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  /** Called by TouchControls virtual left joystick. */
+  public setTouchMove(x: number, z: number, sprint: boolean): void {
+    this.touchMoveX = Math.max(-1, Math.min(1, x));
+    this.touchMoveZ = Math.max(-1, Math.min(1, z));
+    this.touchSprint = sprint;
+  }
+
+  /** Called by TouchControls right-side drag look pad (in CSS pixels). */
+  public addTouchLook(dxPx: number, dyPx: number): void {
+    if (!this.enabled) return;
+    const radPerPx = 0.0042 * this.sensitivity;
+    this.accumYaw += dxPx * radPerPx;
+    this.accumPitch += dyPx * radPerPx;
+  }
+
+  /** Called by TouchControls Jump / Jetpack button. */
+  public setTouchJump(held: boolean): void {
+    if (held && !this.touchJumpHeld) {
+      this.jumpQueued = true;
+    }
+    this.touchJumpHeld = held;
+  }
+
+  /** Called by HUD or Touch Lamp button. */
+  public triggerLampToggle(): void {
+    this.lampQueued = true;
+  }
+
+  /**
+   * Samples unified input state for the current frame and resets accumulated deltas.
+   */
+  public sample(dtSec: number): InputFrame {
+    let moveX = this.touchMoveX;
+    let moveZ = this.touchMoveZ;
+    let sprint = this.touchSprint;
+    let jumpHeld = this.touchJumpHeld;
+
+    if (this.enabled) {
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
+
+      if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) sprint = true;
+      if (this.keys.has('Space')) jumpHeld = true;
+
+      // Poll Gamepad API (standard layout)
+      if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+        const pads = navigator.getGamepads();
+        const gp = pads?.[0];
+        if (gp) {
+          const deadzone = 0.16;
+          const lx = Math.abs(gp.axes[0] ?? 0) > deadzone ? gp.axes[0] : 0;
+          const ly = Math.abs(gp.axes[1] ?? 0) > deadzone ? -(gp.axes[1]) : 0;
+          const rx = Math.abs(gp.axes[2] ?? 0) > deadzone ? gp.axes[2] : 0;
+          const ry = Math.abs(gp.axes[3] ?? 0) > deadzone ? gp.axes[3] : 0;
+
+          moveX += lx;
+          moveZ += ly;
+          const gpTurnSpeed = 2.2 * this.sensitivity * dtSec;
+          this.accumYaw += rx * gpTurnSpeed;
+          this.accumPitch += ry * gpTurnSpeed;
+
+          const gpJump = Boolean(gp.buttons[0]?.pressed);
+          if (gpJump && !this.prevGamepadJump) this.jumpQueued = true;
+          this.prevGamepadJump = gpJump;
+          if (gpJump) jumpHeld = true;
+
+          if (gp.buttons[4]?.pressed || gp.buttons[10]?.pressed) sprint = true;
+
+          const gpLamp = Boolean(gp.buttons[3]?.pressed);
+          if (gpLamp && !this.prevGamepadLamp) this.lampQueued = true;
+          this.prevGamepadLamp = gpLamp;
+        }
+      }
+    }
+
+    // Normalize diagonal movement so diagonal speed never exceeds cardinal speed
+    const mag = Math.hypot(moveX, moveZ);
+    if (mag > 1) {
+      moveX /= mag;
+      moveZ /= mag;
+    }
+
+    const frame: InputFrame = {
+      moveX,
+      moveZ,
+      lookYaw: this.accumYaw,
+      lookPitch: this.accumPitch,
+      sprint,
+      jumpJustPressed: this.jumpQueued,
+      jumpHeld,
+      toggleLampJustPressed: this.lampQueued,
+    };
+
+    this.accumYaw = 0;
+    this.accumPitch = 0;
+    this.jumpQueued = false;
+    this.lampQueued = false;
+
+    return frame;
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('mousemove', this.onMouseMove);
+  }
+}

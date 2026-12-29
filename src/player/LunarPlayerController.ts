@@ -1,0 +1,249 @@
+import type { Scene } from '@babylonjs/core/scene';
+import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
+import { SpotLight } from '@babylonjs/core/Lights/spotLight';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
+import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
+import { PhysicsRaycastResult } from '@babylonjs/core/Physics/physicsRaycastResult';
+
+import type { InputFrame } from '../input/InputManager';
+import { DEFAULT_WORLD_SEED, sampleLunarHeight } from '../terrain/lunarHeightmap';
+
+const CAPSULE_HEIGHT = 1.8;
+const CAPSULE_RADIUS = 0.38;
+const EYE_OFFSET_Y = 0.72; // Relative to capsule center (total eye height ~1.62 m above soles)
+const WALK_SPEED = 4.0;
+const SPRINT_SPEED = 6.6;
+const LUNAR_JUMP_VELOCITY = 3.45; // Under 1.62 m/s² -> graceful ~3.6 m high Apollo-style arc
+const JETPACK_ACCEL = 3.6; // Net upward acceleration ~2.0 m/s² against 1.62 m/s² gravity
+const JETPACK_BURN_RATE = 34; // % per second
+const JETPACK_RECHARGE_RATE = 22; // % per second when grounded
+const MAX_PITCH = Math.PI * 0.46;
+
+export interface PlayerTelemetry {
+  x: number;
+  y: number;
+  z: number;
+  headingDeg: number;
+  speed: number;
+  grounded: boolean;
+  jetpackFuel: number;
+  lampOn: boolean;
+}
+
+/**
+ * First-Person EVA Astronaut controller powered by Havok Physics V2 under 1/6 g lunar gravity.
+ * Supports low-gravity hops, rechargeable EVA jetpack boost, toggleable helmet spotlight,
+ * and a heightmap safety floor so the player can never tunnel through streaming terrain.
+ */
+export class LunarPlayerController {
+  public readonly camera: UniversalCamera;
+  private readonly scene: Scene;
+  private readonly seed: number;
+  private readonly colliderMesh: Mesh;
+  private readonly aggregate: PhysicsAggregate;
+  private readonly helmetLamp: SpotLight;
+  private readonly rayResult = new PhysicsRaycastResult();
+  private readonly rayStart = new Vector3();
+  private readonly rayEnd = new Vector3();
+  private readonly velTmp = new Vector3();
+
+  private yaw = 0.45; // Start looking toward nearby sunlit craters & landing pad
+  private pitch = 0.08;
+  private grounded = true;
+  private airborneTime = 0;
+  private jetpackFuel = 100;
+  private lampOn = true;
+  private headBobPhase = 0;
+
+  constructor(scene: Scene, spawnX = -4.2, spawnZ = -4.2, seed: number = DEFAULT_WORLD_SEED) {
+    this.scene = scene;
+    this.seed = seed;
+
+    const groundY = sampleLunarHeight(spawnX, spawnZ, seed);
+    const spawnY = groundY + CAPSULE_HEIGHT * 0.5 + 0.35;
+
+    // Invisible dynamic physics capsule representing the astronaut in EVA suit
+    this.colliderMesh = MeshBuilder.CreateCapsule(
+      'playerCapsule',
+      { height: CAPSULE_HEIGHT, radius: CAPSULE_RADIUS, tessellation: 12 },
+      scene,
+    );
+    this.colliderMesh.position.set(spawnX, spawnY, spawnZ);
+    this.colliderMesh.isVisible = false;
+    this.colliderMesh.isPickable = false;
+
+    this.aggregate = new PhysicsAggregate(
+      this.colliderMesh,
+      PhysicsShapeType.CAPSULE,
+      { mass: 85, friction: 0.0, restitution: 0.0 },
+      scene,
+    );
+    // Lock rotational inertia so the astronaut stays strictly upright on crater slopes
+    this.aggregate.body.setMassProperties({ inertia: Vector3.Zero() });
+    this.aggregate.body.setAngularDamping(100);
+    this.aggregate.body.setLinearDamping(0.08);
+    this.aggregate.body.disablePreStep = false;
+
+    // First-person EVA visor camera (controlled via InputManager, not default Babylon keyboard)
+    this.camera = new UniversalCamera(
+      'playerFpCamera',
+      new Vector3(spawnX, spawnY + EYE_OFFSET_Y, spawnZ),
+      scene,
+    );
+    this.camera.minZ = 0.12;
+    this.camera.maxZ = 520;
+    this.camera.fov = 1.08; // ~62° vertical FOV (balanced for both landscape Desktop and Mobile)
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+
+    // Helmet-mounted EVA LED spotlight for exploring pitch-black lunar craters
+    this.helmetLamp = new SpotLight(
+      'helmetSpotlight',
+      new Vector3(0, 0, 0),
+      new Vector3(0, 0, 1),
+      Math.PI * 0.36,
+      14,
+      scene,
+    );
+    this.helmetLamp.intensity = 65;
+    this.helmetLamp.range = 42;
+    this.helmetLamp.diffuse = new Color3(0.92, 0.97, 1.0);
+    this.helmetLamp.specular = new Color3(0.9, 0.95, 1.0);
+    this.helmetLamp.parent = this.camera;
+    this.helmetLamp.position.set(0.18, 0.06, 0.1);
+    this.helmetLamp.direction.set(0, -0.04, 1).normalize();
+  }
+
+  public getPosition(): Vector3 {
+    return this.colliderMesh.position;
+  }
+
+  public setLampEnabled(enabled: boolean): void {
+    this.lampOn = enabled;
+    this.helmetLamp.setEnabled(enabled);
+  }
+
+  public update(input: InputFrame, dtSec: number): void {
+    const dt = Math.min(Math.max(dtSec, 0.001), 0.1);
+
+    // 1. Apply look rotation (yaw/pitch)
+    this.yaw += input.lookYaw;
+    this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitch + input.lookPitch));
+
+    if (input.toggleLampJustPressed) {
+      this.setLampEnabled(!this.lampOn);
+    }
+
+    // 2. Ground detection via Havok raycast straight down from capsule center
+    const pos = this.colliderMesh.position;
+    const physicsEngine = this.scene.getPhysicsEngine() as
+      | { raycastToRef?: (from: Vector3, to: Vector3, result: PhysicsRaycastResult) => void }
+      | null;
+    let hitGround = false;
+    const rayCheckDist = CAPSULE_HEIGHT * 0.5 + 0.24;
+
+    if (physicsEngine?.raycastToRef) {
+      this.rayStart.set(pos.x, pos.y - 0.1, pos.z);
+      this.rayEnd.set(pos.x, pos.y - rayCheckDist, pos.z);
+      physicsEngine.raycastToRef(this.rayStart, this.rayEnd, this.rayResult);
+      if (this.rayResult.hasHit) {
+        hitGround = true;
+      }
+    }
+
+    // Analytical heightmap floor safety net (guarantees player never falls through streaming chunks)
+    const analyticalGroundY = sampleLunarHeight(pos.x, pos.z, this.seed);
+    const minCenterY = analyticalGroundY + CAPSULE_HEIGHT * 0.5;
+    if (pos.y <= minCenterY + 0.16) {
+      hitGround = true;
+    }
+
+    this.grounded = hitGround;
+    if (this.grounded) {
+      this.airborneTime = 0;
+      this.jetpackFuel = Math.min(100, this.jetpackFuel + JETPACK_RECHARGE_RATE * dt);
+    } else {
+      this.airborneTime += dt;
+    }
+
+    // 3. Horizontal movement relative to camera yaw
+    const sinYaw = Math.sin(this.yaw);
+    const cosYaw = Math.cos(this.yaw);
+    const forwardX = sinYaw;
+    const forwardZ = cosYaw;
+    const rightX = cosYaw;
+    const rightZ = -sinYaw;
+
+    const moveSpeed = input.sprint ? SPRINT_SPEED : WALK_SPEED;
+    const targetVx = (forwardX * input.moveZ + rightX * input.moveX) * moveSpeed;
+    const targetVz = (forwardZ * input.moveZ + rightZ * input.moveX) * moveSpeed;
+
+    this.aggregate.body.getLinearVelocityToRef(this.velTmp);
+
+    // Responsive traction on regolith, gentler thruster air-control when floating in 1/6 g
+    const blend = Math.min(1, (this.grounded ? 10.5 : 2.6) * dt);
+    let nextVx = this.velTmp.x + (targetVx - this.velTmp.x) * blend;
+    let nextVz = this.velTmp.z + (targetVz - this.velTmp.z) * blend;
+    let nextVy = this.velTmp.y;
+
+    // 4. Lunar Jump & EVA Jetpack boost
+    if (input.jumpJustPressed && this.grounded) {
+      nextVy = LUNAR_JUMP_VELOCITY;
+      this.grounded = false;
+      this.airborneTime = 0.05;
+    } else if (input.jumpHeld && !this.grounded && this.airborneTime > 0.22 && this.jetpackFuel > 0.5) {
+      nextVy = Math.min(4.8, nextVy + JETPACK_ACCEL * dt);
+      this.jetpackFuel = Math.max(0, this.jetpackFuel - JETPACK_BURN_RATE * dt);
+    }
+
+    // Safety clamp if body slipped slightly below analytical lunar surface
+    if (pos.y < minCenterY - 0.15) {
+      pos.y = minCenterY;
+      if (nextVy < 0) nextVy = 0;
+    }
+
+    this.velTmp.set(nextVx, nextVy, nextVz);
+    this.aggregate.body.setLinearVelocity(this.velTmp);
+
+    // 5. Sync First-Person camera + subtle EVA footstep head-bob
+    const horizSpeed = Math.hypot(nextVx, nextVz);
+    let bobOffsetY = 0;
+    if (this.grounded && horizSpeed > 0.4) {
+      this.headBobPhase += dt * (input.sprint ? 7.8 : 5.4);
+      bobOffsetY = Math.sin(this.headBobPhase) * 0.045;
+    } else {
+      this.headBobPhase = 0;
+    }
+
+    this.camera.position.set(pos.x, pos.y + EYE_OFFSET_Y + bobOffsetY, pos.z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+
+  public getTelemetry(): PlayerTelemetry {
+    const pos = this.colliderMesh.position;
+    this.aggregate.body.getLinearVelocityToRef(this.velTmp);
+    const rawDeg = ((this.yaw * 180) / Math.PI) % 360;
+    const headingDeg = Math.round((rawDeg + 360) % 360);
+
+    return {
+      x: Math.round(pos.x * 10) / 10,
+      y: Math.round((pos.y - CAPSULE_HEIGHT * 0.5) * 10) / 10,
+      z: Math.round(pos.z * 10) / 10,
+      headingDeg,
+      speed: Math.round(Math.hypot(this.velTmp.x, this.velTmp.z) * 10) / 10,
+      grounded: this.grounded,
+      jetpackFuel: Math.round(this.jetpackFuel),
+      lampOn: this.lampOn,
+    };
+  }
+
+  public dispose(): void {
+    this.helmetLamp.dispose();
+    this.aggregate.dispose();
+    this.colliderMesh.dispose();
+    this.camera.dispose();
+  }
+}

@@ -20,19 +20,45 @@ function handleDropCrate() {
   sceneController?.dropSupplyCrate();
 }
 
+function handleToggleLamp() {
+  sceneController?.toggleHelmetLamp();
+}
+
 async function handleToggleInspector() {
   if (!sceneController) return;
   const open = await sceneController.toggleInspector();
   gameStore.getState().setInspectorOpen(open);
 }
 
+function handleTouchMove(x: number, z: number, sprint: boolean) {
+  sceneController?.input.setTouchMove(x, z, sprint);
+}
+
+function handleTouchLook(dxPx: number, dyPx: number) {
+  sceneController?.input.addTouchLook(dxPx, dyPx);
+}
+
+function handleTouchJumpChange(held: boolean) {
+  sceneController?.input.setTouchJump(held);
+}
+
 // 3. Mount Preact HUD overlay immediately so boot progress is visible
 const hudRoot = document.getElementById('hud-root');
 if (hudRoot) {
-  render(<App onDropCrate={handleDropCrate} onToggleInspector={handleToggleInspector} />, hudRoot);
+  render(
+    <App
+      onDropCrate={handleDropCrate}
+      onToggleLamp={handleToggleLamp}
+      onToggleInspector={handleToggleInspector}
+      onTouchMove={handleTouchMove}
+      onTouchLook={handleTouchLook}
+      onTouchJumpChange={handleTouchJumpChange}
+    />,
+    hudRoot,
+  );
 }
 
-// 4. Boot Babylon.js engine (WebGPU with WebGL2 fallback) + Havok 1/6 g lunar scene
+// 4. Boot Babylon.js engine (WebGPU with WebGL2 fallback) + Phase 1 lunar terrain & EVA controller
 async function bootstrapEngine(): Promise<void> {
   const canvas = document.getElementById('render-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
@@ -49,17 +75,32 @@ async function bootstrapEngine(): Promise<void> {
     if (effectiveQuality !== initialQuality) {
       gameStore.setState({ quality: effectiveQuality });
     }
-    sceneController = await createMoonScene(engine, canvas, effectiveQuality);
+
+    sceneController = await createMoonScene(engine, canvas, effectiveQuality, (locked) => {
+      gameStore.getState().setPointerLocked(locked);
+    });
+    sceneController.setLookSensitivity(gameStore.getState().lookSensitivity);
 
     gameStore.getState().setBootSuccess(backend, rendererInfo);
 
-    // Subscribe to quality changes from Settings UI
+    // Subscribe to quality, sensitivity & settings-pause changes from HUD
     let lastQuality = effectiveQuality;
+    let lastSensitivity = gameStore.getState().lookSensitivity;
+    let lastSettingsOpen = gameStore.getState().settingsOpen;
+
     gameStore.subscribe((state) => {
       if (state.quality !== lastQuality) {
         lastQuality = state.quality;
         applyQualityScaling(engine, state.quality);
         sceneController?.applyQuality(state.quality);
+      }
+      if (state.lookSensitivity !== lastSensitivity) {
+        lastSensitivity = state.lookSensitivity;
+        sceneController?.setLookSensitivity(state.lookSensitivity);
+      }
+      if (state.settingsOpen !== lastSettingsOpen) {
+        lastSettingsOpen = state.settingsOpen;
+        sceneController?.setInputEnabled(!state.settingsOpen);
       }
     });
 
@@ -70,16 +111,26 @@ async function bootstrapEngine(): Promise<void> {
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
 
-    // Throttled HUD telemetry bridge (~4 Hz) – keeps Preact decoupled from 60 FPS loop
+    // Throttled HUD telemetry bridge (~5 Hz) – keeps Preact decoupled from 60 FPS loop
     let lastTelemetryTs = 0;
     engine.runRenderLoop(() => {
-      sceneController?.scene.render();
+      sceneController?.stepAndRender();
 
       const now = performance.now();
-      if (now - lastTelemetryTs >= 250 && sceneController) {
+      if (now - lastTelemetryTs >= 200 && sceneController) {
         lastTelemetryTs = now;
         const stats = sceneController.getStats();
-        gameStore.getState().setTelemetry(stats.fps, stats.drawCalls, stats.activeBodies, stats.gravity);
+        gameStore
+          .getState()
+          .setTelemetry(
+            stats.fps,
+            stats.drawCalls,
+            stats.activeBodies,
+            stats.gravity,
+            stats.loadedChunks,
+            stats.physicsChunks,
+            stats.player,
+          );
       }
     });
   } catch (error) {

@@ -2,13 +2,25 @@ import { useStore } from '../state/useStore';
 import { HudOverlay } from './HudOverlay';
 import { SettingsPanel } from './SettingsPanel';
 import { PwaBanner } from './PwaBanner';
+import { TouchControls } from './TouchControls';
 
 interface AppProps {
   onDropCrate: () => void;
+  onToggleLamp: () => void;
   onToggleInspector: () => void;
+  onTouchMove: (x: number, z: number, sprint: boolean) => void;
+  onTouchLook: (dxPx: number, dyPx: number) => void;
+  onTouchJumpChange: (held: boolean) => void;
 }
 
-export function App({ onDropCrate, onToggleInspector }: AppProps) {
+export function App({
+  onDropCrate,
+  onToggleLamp,
+  onToggleInspector,
+  onTouchMove,
+  onTouchLook,
+  onTouchJumpChange,
+}: AppProps) {
   const status = useStore((s) => s.status);
   const errorMessage = useStore((s) => s.errorMessage);
 
@@ -21,7 +33,7 @@ export function App({ onDropCrate, onToggleInspector }: AppProps) {
             MoonSurvival
           </p>
           <p class="mt-1 text-xs text-slate-400">
-            Initialisiere Babylon.js & Havok Mondphysik (Offline-WASM)…
+            Generiere Mondoberfläche & Havok 1/6 g Physik (Offline-WASM)…
           </p>
         </div>
       )}
@@ -39,7 +51,17 @@ export function App({ onDropCrate, onToggleInspector }: AppProps) {
         </div>
       )}
 
-      <HudOverlay onDropCrate={onDropCrate} onToggleInspector={onToggleInspector} />
+      <TouchControls
+        onMove={onTouchMove}
+        onLook={onTouchLook}
+        onJumpChange={onTouchJumpChange}
+        onToggleLamp={onToggleLamp}
+      />
+      <HudOverlay
+        onDropCrate={onDropCrate}
+        onToggleLamp={onToggleLamp}
+        onToggleInspector={onToggleInspector}
+      />
       <SettingsPanel />
       <PwaBanner />
     </>

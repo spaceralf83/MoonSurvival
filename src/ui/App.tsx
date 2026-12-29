@@ -1,5 +1,7 @@
 import { useStore } from '../state/useStore';
+import type { FieldRecipe } from '../survival/inventory';
 import { HudOverlay } from './HudOverlay';
+import { InventoryPanel } from './InventoryPanel';
 import { SettingsPanel } from './SettingsPanel';
 import { PwaBanner } from './PwaBanner';
 import { TouchControls } from './TouchControls';
@@ -11,6 +13,14 @@ interface AppProps {
   onTouchMove: (x: number, z: number, sprint: boolean) => void;
   onTouchLook: (dxPx: number, dyPx: number) => void;
   onTouchJumpChange: (held: boolean) => void;
+  onTouchMineChange: (held: boolean) => void;
+  onUseConsumable: (item: 'o2_canister' | 'battery_cell') => void;
+  onCraftRecipe: (recipeId: FieldRecipe['id']) => void;
+  onEmergencyRescue: () => void;
+  onSaveNow: () => void;
+  onExportSave: () => void;
+  onImportSaveFile: (file: File) => void;
+  onResetWorld: () => void;
 }
 
 export function App({
@@ -20,6 +30,14 @@ export function App({
   onTouchMove,
   onTouchLook,
   onTouchJumpChange,
+  onTouchMineChange,
+  onUseConsumable,
+  onCraftRecipe,
+  onEmergencyRescue,
+  onSaveNow,
+  onExportSave,
+  onImportSaveFile,
+  onResetWorld,
 }: AppProps) {
   const status = useStore((s) => s.status);
   const errorMessage = useStore((s) => s.errorMessage);
@@ -33,7 +51,7 @@ export function App({
             MoonSurvival
           </p>
           <p class="mt-1 text-xs text-slate-400">
-            Generiere Mondoberfläche & Havok 1/6 g Physik (Offline-WASM)…
+            Lade Mondoberfläche, Spielstand & Havok 1/6 g Physik…
           </p>
         </div>
       )}
@@ -55,14 +73,22 @@ export function App({
         onMove={onTouchMove}
         onLook={onTouchLook}
         onJumpChange={onTouchJumpChange}
+        onMineChange={onTouchMineChange}
         onToggleLamp={onToggleLamp}
       />
       <HudOverlay
         onDropCrate={onDropCrate}
         onToggleLamp={onToggleLamp}
         onToggleInspector={onToggleInspector}
+        onEmergencyRescue={onEmergencyRescue}
       />
-      <SettingsPanel />
+      <InventoryPanel onUseConsumable={onUseConsumable} onCraftRecipe={onCraftRecipe} />
+      <SettingsPanel
+        onSaveNow={onSaveNow}
+        onExportSave={onExportSave}
+        onImportSaveFile={onImportSaveFile}
+        onResetWorld={onResetWorld}
+      />
       <PwaBanner />
     </>
   );

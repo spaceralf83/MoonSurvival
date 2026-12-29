@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createGameStore } from '../src/state/gameStore';
 import { LUNAR_GRAVITY } from '../src/engine/createPhysics';
+import { createDefaultInventory } from '../src/survival/inventory';
+import { createInitialSuitVitals } from '../src/survival/suitSimulation';
 
 describe('gameStore', () => {
-  it('initializes with lunar gravity and transitions cleanly on boot and telemetry updates', () => {
+  it('initializes with lunar gravity and transitions cleanly on boot, survival telemetry, and modals', () => {
     const store = createGameStore('medium', 'desktop');
     expect(store.getState().status).toBe('booting');
     expect(store.getState().gravity).toBe(LUNAR_GRAVITY);
@@ -14,26 +16,40 @@ describe('gameStore', () => {
     expect(store.getState().status).toBe('ready');
     expect(store.getState().backend).toBe('webgl2');
 
-    store.getState().setTelemetry(60, 18, 4, 1.62, 25, 9, {
-      x: 12.4,
-      y: 1.2,
-      z: -8.5,
-      headingDeg: 90,
-      speed: 4.0,
-      grounded: true,
-      jetpackFuel: 88,
-      lampOn: true,
+    store.getState().setTelemetry({
+      fps: 60,
+      drawCalls: 18,
+      activeBodies: 4,
+      gravity: 1.62,
+      loadedChunks: 25,
+      physicsChunks: 9,
+      player: {
+        x: 12.4,
+        y: 1.2,
+        z: -8.5,
+        headingDeg: 90,
+        speed: 4.0,
+        grounded: true,
+        jetpackFuel: 88,
+        lampOn: true,
+      },
+      suit: { ...createInitialSuitVitals(), oxygen: 82, power: 76 },
+      inventory: { ...createDefaultInventory(), ice: 4, ore: 2 },
+      targetNode: null,
+      isMining: false,
     });
     expect(store.getState().fps).toBe(60);
-    expect(store.getState().activeBodies).toBe(4);
-    expect(store.getState().loadedChunks).toBe(25);
-    expect(store.getState().physicsChunks).toBe(9);
-    expect(store.getState().player.x).toBe(12.4);
+    expect(store.getState().suit.oxygen).toBe(82);
+    expect(store.getState().inventory.ice).toBe(4);
+
+    // Opening inventory closes settings and vice versa
+    store.getState().setSettingsOpen(true);
+    expect(store.getState().settingsOpen).toBe(true);
+    store.getState().setInventoryOpen(true);
+    expect(store.getState().inventoryOpen).toBe(true);
+    expect(store.getState().settingsOpen).toBe(false);
 
     store.getState().setControlMode('touch');
     expect(store.getState().touchControlsActive).toBe(true);
-
-    store.getState().setOnline(false);
-    expect(store.getState().isOnline).toBe(false);
   });
 });

@@ -15,8 +15,12 @@ export interface InputFrame {
   jumpJustPressed: boolean;
   /** Held jump / EVA jetpack boost state. */
   jumpHeld: boolean;
+  /** Held mining laser trigger (LMB while pointer-locked, E key, Gamepad RT, or Touch button). */
+  mineHeld: boolean;
   /** Edge-triggered helmet spotlight toggle. */
   toggleLampJustPressed: boolean;
+  /** Edge-triggered inventory panel toggle (I or Tab). */
+  toggleInventoryJustPressed: boolean;
 }
 
 /**
@@ -44,6 +48,7 @@ export class InputManager {
   private readonly keys = new Set<string>();
   private pointerLocked = false;
   private mouseDragActive = false;
+  private mouseLeftHeld = false;
   private lastMouseX = 0;
   private lastMouseY = 0;
 
@@ -54,6 +59,7 @@ export class InputManager {
   // Edge triggers
   private jumpQueued = false;
   private lampQueued = false;
+  private inventoryQueued = false;
   private prevGamepadJump = false;
   private prevGamepadLamp = false;
 
@@ -62,6 +68,7 @@ export class InputManager {
   private touchMoveZ = 0;
   private touchSprint = false;
   private touchJumpHeld = false;
+  private touchMineHeld = false;
 
   private sensitivity = 1.0;
   private enabled = true;
@@ -74,8 +81,16 @@ export class InputManager {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (!this.enabled) return;
     const code = e.code;
+
+    if ((code === 'KeyI' || code === 'Tab') && !this.keys.has(code)) {
+      e.preventDefault();
+      this.inventoryQueued = true;
+      this.keys.add(code);
+      return;
+    }
+
+    if (!this.enabled) return;
 
     if (code === 'Space' && !this.keys.has('Space')) {
       this.jumpQueued = true;
@@ -99,20 +114,29 @@ export class InputManager {
   private readonly onWindowBlur = () => {
     this.keys.clear();
     this.mouseDragActive = false;
+    this.mouseLeftHeld = false;
     this.touchMoveX = 0;
     this.touchMoveZ = 0;
     this.touchSprint = false;
     this.touchJumpHeld = false;
+    this.touchMineHeld = false;
   };
 
   private readonly onPointerLockChange = () => {
     this.pointerLocked = document.pointerLockElement === this.canvas;
+    if (!this.pointerLocked) {
+      this.mouseLeftHeld = false;
+    }
     this.onPointerLockChangeCb?.(this.pointerLocked);
   };
 
   private readonly onMouseDown = (e: MouseEvent) => {
     if (!this.enabled) return;
-    if (e.button === 0 && !this.pointerLocked) {
+    if (e.button === 0) {
+      if (this.pointerLocked) {
+        this.mouseLeftHeld = true;
+        return;
+      }
       // Request Pointer Lock on desktop mouse click; also allow drag-look fallback if blocked
       this.mouseDragActive = true;
       this.lastMouseX = e.clientX;
@@ -132,8 +156,11 @@ export class InputManager {
     }
   };
 
-  private readonly onMouseUp = () => {
+  private readonly onMouseUp = (e: MouseEvent) => {
     this.mouseDragActive = false;
+    if (e.button === 0) {
+      this.mouseLeftHeld = false;
+    }
   };
 
   private readonly onMouseMove = (e: MouseEvent) => {
@@ -171,9 +198,11 @@ export class InputManager {
     if (!enabled) {
       this.keys.clear();
       this.mouseDragActive = false;
+      this.mouseLeftHeld = false;
       this.touchMoveX = 0;
       this.touchMoveZ = 0;
       this.touchJumpHeld = false;
+      this.touchMineHeld = false;
       if (this.pointerLocked && typeof document.exitPointerLock === 'function') {
         document.exitPointerLock();
       }
@@ -211,6 +240,11 @@ export class InputManager {
     this.touchJumpHeld = held;
   }
 
+  /** Called by TouchControls or HUD Mine button. */
+  public setTouchMine(held: boolean): void {
+    this.touchMineHeld = held;
+  }
+
   /** Called by HUD or Touch Lamp button. */
   public triggerLampToggle(): void {
     this.lampQueued = true;
@@ -224,6 +258,7 @@ export class InputManager {
     let moveZ = this.touchMoveZ;
     let sprint = this.touchSprint;
     let jumpHeld = this.touchJumpHeld;
+    let mineHeld = this.touchMineHeld;
 
     if (this.enabled) {
       if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
@@ -233,6 +268,7 @@ export class InputManager {
 
       if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) sprint = true;
       if (this.keys.has('Space')) jumpHeld = true;
+      if (this.keys.has('KeyE') || this.mouseLeftHeld) mineHeld = true;
 
       // Poll Gamepad API (standard layout)
       if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
@@ -257,6 +293,7 @@ export class InputManager {
           if (gpJump) jumpHeld = true;
 
           if (gp.buttons[4]?.pressed || gp.buttons[10]?.pressed) sprint = true;
+          if (gp.buttons[7]?.pressed || gp.buttons[2]?.pressed) mineHeld = true;
 
           const gpLamp = Boolean(gp.buttons[3]?.pressed);
           if (gpLamp && !this.prevGamepadLamp) this.lampQueued = true;
@@ -280,13 +317,16 @@ export class InputManager {
       sprint,
       jumpJustPressed: this.jumpQueued,
       jumpHeld,
+      mineHeld,
       toggleLampJustPressed: this.lampQueued,
+      toggleInventoryJustPressed: this.inventoryQueued,
     };
 
     this.accumYaw = 0;
     this.accumPitch = 0;
     this.jumpQueued = false;
     this.lampQueued = false;
+    this.inventoryQueued = false;
 
     return frame;
   }

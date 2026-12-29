@@ -4,11 +4,28 @@ import type { RenderBackend } from '../engine/createEngine';
 import { LUNAR_GRAVITY } from '../engine/createPhysics';
 import { resolveTouchControlsEnabled, type ControlMode } from '../input/InputManager';
 import type { PlayerTelemetry } from '../player/LunarPlayerController';
+import { createDefaultInventory, type InventoryMap } from '../survival/inventory';
+import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
+import type { TargetedResourceNode } from '../world/ResourceNodeManager';
 
 export interface StorageStatus {
   persisted: boolean | null;
   usageMb: number | null;
   quotaMb: number | null;
+}
+
+export interface TelemetrySnapshot {
+  fps: number;
+  drawCalls: number;
+  activeBodies: number;
+  gravity: number;
+  loadedChunks: number;
+  physicsChunks: number;
+  player: PlayerTelemetry;
+  suit: SuitVitals;
+  inventory: InventoryMap;
+  targetNode: TargetedResourceNode | null;
+  isMining: boolean;
 }
 
 export interface GameHudState {
@@ -18,7 +35,7 @@ export interface GameHudState {
   backend: RenderBackend | null;
   rendererInfo: string;
 
-  // Throttled telemetry (updated at ~4-6 Hz from main loop, never every frame)
+  // Throttled telemetry (~5 Hz)
   fps: number;
   drawCalls: number;
   activeBodies: number;
@@ -26,6 +43,15 @@ export interface GameHudState {
   loadedChunks: number;
   physicsChunks: number;
   player: PlayerTelemetry;
+
+  // Phase 2 Survival, Mining & Persistence state
+  suit: SuitVitals;
+  inventory: InventoryMap;
+  targetNode: TargetedResourceNode | null;
+  isMining: boolean;
+  inventoryOpen: boolean;
+  lastSavedAt: number | null;
+  notice: string | null;
 
   // Cross-device quality, controls & UI state
   quality: QualityLevel;
@@ -46,15 +72,10 @@ export interface GameHudState {
   // Actions
   setBootSuccess: (backend: RenderBackend, rendererInfo: string) => void;
   setBootError: (message: string) => void;
-  setTelemetry: (
-    fps: number,
-    drawCalls: number,
-    activeBodies: number,
-    gravity: number,
-    loadedChunks: number,
-    physicsChunks: number,
-    player: PlayerTelemetry,
-  ) => void;
+  setTelemetry: (snapshot: TelemetrySnapshot) => void;
+  setInventoryOpen: (open: boolean) => void;
+  setLastSavedAt: (timestamp: number | null) => void;
+  setNotice: (notice: string | null) => void;
   setQuality: (quality: QualityLevel) => void;
   setControlMode: (mode: ControlMode) => void;
   setLookSensitivity: (sensitivity: number) => void;
@@ -131,6 +152,14 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     physicsChunks: 0,
     player: DEFAULT_PLAYER_TELEMETRY,
 
+    suit: createInitialSuitVitals(),
+    inventory: createDefaultInventory(),
+    targetNode: null,
+    isMining: false,
+    inventoryOpen: false,
+    lastSavedAt: null,
+    notice: null,
+
     quality: initialQuality ?? loadSavedQuality(),
     controlMode,
     touchControlsActive: resolveTouchControlsEnabled(controlMode),
@@ -151,8 +180,27 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
 
     setBootSuccess: (backend, rendererInfo) => set({ status: 'ready', errorMessage: null, backend, rendererInfo }),
     setBootError: (errorMessage) => set({ status: 'error', errorMessage }),
-    setTelemetry: (fps, drawCalls, activeBodies, gravity, loadedChunks, physicsChunks, player) =>
-      set({ fps, drawCalls, activeBodies, gravity, loadedChunks, physicsChunks, player }),
+    setTelemetry: (snapshot) =>
+      set({
+        fps: snapshot.fps,
+        drawCalls: snapshot.drawCalls,
+        activeBodies: snapshot.activeBodies,
+        gravity: snapshot.gravity,
+        loadedChunks: snapshot.loadedChunks,
+        physicsChunks: snapshot.physicsChunks,
+        player: snapshot.player,
+        suit: snapshot.suit,
+        inventory: snapshot.inventory,
+        targetNode: snapshot.targetNode,
+        isMining: snapshot.isMining,
+      }),
+    setInventoryOpen: (inventoryOpen) =>
+      set((state) => ({
+        inventoryOpen,
+        settingsOpen: inventoryOpen ? false : state.settingsOpen,
+      })),
+    setLastSavedAt: (lastSavedAt) => set({ lastSavedAt }),
+    setNotice: (notice) => set({ notice }),
     setQuality: (quality) => {
       try {
         localStorage.setItem(QUALITY_STORAGE_KEY, quality);
@@ -179,7 +227,11 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
       set({ lookSensitivity: clamped });
     },
     setPointerLocked: (pointerLocked) => set({ pointerLocked }),
-    setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+    setSettingsOpen: (settingsOpen) =>
+      set((state) => ({
+        settingsOpen,
+        inventoryOpen: settingsOpen ? false : state.inventoryOpen,
+      })),
     setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
     setOnline: (isOnline) => set({ isOnline }),
     setOfflineReady: (offlineReady) => set({ offlineReady }),

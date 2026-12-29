@@ -222,6 +222,63 @@ export class LunarPlayerController {
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
+  public getSaveState(): {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    jetpackFuel: number;
+    lampOn: boolean;
+  } {
+    const pos = this.colliderMesh.position;
+    return {
+      x: Math.round(pos.x * 100) / 100,
+      y: Math.round(pos.y * 100) / 100,
+      z: Math.round(pos.z * 100) / 100,
+      yaw: Math.round(this.yaw * 1000) / 1000,
+      pitch: Math.round(this.pitch * 1000) / 1000,
+      jetpackFuel: Math.round(this.jetpackFuel),
+      lampOn: this.lampOn,
+    };
+  }
+
+  public restoreState(saved: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    jetpackFuel: number;
+    lampOn: boolean;
+  }): void {
+    const minY = sampleLunarHeight(saved.x, saved.z, this.seed) + CAPSULE_HEIGHT * 0.5 + 0.15;
+    const targetY = Math.max(saved.y, minY);
+
+    this.colliderMesh.position.set(saved.x, targetY, saved.z);
+    this.aggregate.body.setLinearVelocity(Vector3.Zero());
+    this.yaw = saved.yaw;
+    this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, saved.pitch));
+    this.jetpackFuel = Math.max(0, Math.min(100, saved.jetpackFuel));
+    this.setLampEnabled(saved.lampOn);
+
+    this.camera.position.set(saved.x, targetY + EYE_OFFSET_Y, saved.z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+
+  public respawnAtLander(): void {
+    const groundY = sampleLunarHeight(-5.8, -5.8, this.seed);
+    this.restoreState({
+      x: -5.8,
+      y: groundY + CAPSULE_HEIGHT * 0.5 + 0.35,
+      z: -5.8,
+      yaw: 0.45,
+      pitch: 0.08,
+      jetpackFuel: 100,
+      lampOn: true,
+    });
+  }
+
   public getTelemetry(): PlayerTelemetry {
     const pos = this.colliderMesh.position;
     this.aggregate.body.getLinearVelocityToRef(this.velTmp);

@@ -4,8 +4,16 @@ import './index.css';
 import { configureBabylonOffline } from './config/babylonOffline';
 import { applyQualityScaling, createLunarEngine } from './engine/createEngine';
 import { createMoonScene, type MoonSceneController } from './engine/MoonScene';
-import { initPwaLifecycle } from './pwa/registerPwa';
+import {
+  clearSavedGame,
+  decodeMoonSave,
+  downloadMoonSaveFile,
+  loadGameFromIndexedDb,
+  saveGameToIndexedDb,
+} from './persistence/saveManager';
+import { initPwaLifecycle, refreshStorageStatus } from './pwa/registerPwa';
 import { gameStore } from './state/gameStore';
+import type { FieldRecipe } from './survival/inventory';
 import { App } from './ui/App';
 
 // 1. Configure Zero-CDN local decoder & WASM URLs before any Babylon.js call
@@ -15,6 +23,41 @@ configureBabylonOffline();
 initPwaLifecycle();
 
 let sceneController: MoonSceneController | null = null;
+let noticeTimer: number | null = null;
+
+function showNotice(message: string) {
+  gameStore.getState().setNotice(message);
+  if (noticeTimer !== null) {
+    window.clearTimeout(noticeTimer);
+  }
+  noticeTimer = window.setTimeout(() => {
+    gameStore.getState().setNotice(null);
+    noticeTimer = null;
+  }, 3200);
+}
+
+function syncTelemetryNow() {
+  if (!sceneController) return;
+  gameStore.getState().setTelemetry(sceneController.getStats());
+}
+
+async function persistSave(silent = false): Promise<void> {
+  if (!sceneController) return;
+  try {
+    const snapshot = sceneController.buildSaveSnapshot();
+    await saveGameToIndexedDb(snapshot);
+    gameStore.getState().setLastSavedAt(snapshot.savedAt);
+    void refreshStorageStatus();
+    if (!silent) {
+      showNotice('Spielstand lokal gespeichert (IndexedDB).');
+    }
+  } catch (err) {
+    console.warn('[MoonSurvival] Save failed:', err);
+    if (!silent) {
+      showNotice('Speichern fehlgeschlagen.');
+    }
+  }
+}
 
 function handleDropCrate() {
   sceneController?.dropSupplyCrate();
@@ -42,6 +85,65 @@ function handleTouchJumpChange(held: boolean) {
   sceneController?.input.setTouchJump(held);
 }
 
+function handleTouchMineChange(held: boolean) {
+  sceneController?.input.setTouchMine(held);
+}
+
+function handleUseConsumable(item: 'o2_canister' | 'battery_cell') {
+  if (sceneController?.useConsumable(item)) {
+    syncTelemetryNow();
+  }
+}
+
+function handleCraftRecipe(recipeId: FieldRecipe['id']) {
+  if (sceneController?.craftRecipe(recipeId)) {
+    syncTelemetryNow();
+  }
+}
+
+function handleEmergencyRescue() {
+  sceneController?.emergencyRescue();
+  syncTelemetryNow();
+  void persistSave(true);
+}
+
+function handleSaveNow() {
+  void persistSave(false);
+}
+
+function handleExportSave() {
+  if (!sceneController) return;
+  const snapshot = sceneController.buildSaveSnapshot();
+  const filename = downloadMoonSaveFile(snapshot);
+  showNotice(`Exportiert: ${filename}`);
+}
+
+async function handleImportSaveFile(file: File) {
+  if (!sceneController) return;
+  try {
+    const buffer = await file.arrayBuffer();
+    const save = decodeMoonSave(new Uint8Array(buffer));
+    sceneController.applySaveSnapshot(save);
+    await saveGameToIndexedDb(save);
+    gameStore.getState().setLastSavedAt(save.savedAt);
+    syncTelemetryNow();
+    gameStore.getState().setSettingsOpen(false);
+    showNotice(`Spielstand geladen (${file.name}).`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unbekannter Fehler';
+    showNotice(`Import fehlgeschlagen: ${msg}`);
+  }
+}
+
+async function handleResetWorld() {
+  if (!sceneController) return;
+  await clearSavedGame();
+  sceneController.resetWorldState();
+  gameStore.getState().setLastSavedAt(null);
+  syncTelemetryNow();
+  gameStore.getState().setSettingsOpen(false);
+}
+
 // 3. Mount Preact HUD overlay immediately so boot progress is visible
 const hudRoot = document.getElementById('hud-root');
 if (hudRoot) {
@@ -53,12 +155,20 @@ if (hudRoot) {
       onTouchMove={handleTouchMove}
       onTouchLook={handleTouchLook}
       onTouchJumpChange={handleTouchJumpChange}
+      onTouchMineChange={handleTouchMineChange}
+      onUseConsumable={handleUseConsumable}
+      onCraftRecipe={handleCraftRecipe}
+      onEmergencyRescue={handleEmergencyRescue}
+      onSaveNow={handleSaveNow}
+      onExportSave={handleExportSave}
+      onImportSaveFile={(file) => void handleImportSaveFile(file)}
+      onResetWorld={() => void handleResetWorld()}
     />,
     hudRoot,
   );
 }
 
-// 4. Boot Babylon.js engine (WebGPU with WebGL2 fallback) + Phase 1 lunar terrain & EVA controller
+// 4. Boot Babylon.js engine + IndexedDB autosave restore + Phase 2 survival loop
 async function bootstrapEngine(): Promise<void> {
   const canvas = document.getElementById('render-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
@@ -68,25 +178,39 @@ async function bootstrapEngine(): Promise<void> {
 
   try {
     const initialQuality = gameStore.getState().quality;
-    const { engine, backend, rendererInfo, effectiveQuality } = await createLunarEngine(
-      canvas,
-      initialQuality,
-    );
+    const [engineResult, savedGame] = await Promise.all([
+      createLunarEngine(canvas, initialQuality),
+      loadGameFromIndexedDb(),
+    ]);
+
+    const { engine, backend, rendererInfo, effectiveQuality } = engineResult;
     if (effectiveQuality !== initialQuality) {
       gameStore.setState({ quality: effectiveQuality });
     }
 
-    sceneController = await createMoonScene(engine, canvas, effectiveQuality, (locked) => {
-      gameStore.getState().setPointerLocked(locked);
+    sceneController = await createMoonScene(engine, canvas, effectiveQuality, savedGame, {
+      onPointerLockChange: (locked) => gameStore.getState().setPointerLocked(locked),
+      onInventoryToggle: () => {
+        const current = gameStore.getState().inventoryOpen;
+        gameStore.getState().setInventoryOpen(!current);
+      },
+      onNotice: (msg) => showNotice(msg),
     });
+
     sceneController.setLookSensitivity(gameStore.getState().lookSensitivity);
 
-    gameStore.getState().setBootSuccess(backend, rendererInfo);
+    if (savedGame) {
+      gameStore.getState().setLastSavedAt(savedGame.savedAt);
+      showNotice('Gespeicherte Mond-Mission wiederhergestellt.');
+    }
 
-    // Subscribe to quality, sensitivity & settings-pause changes from HUD
+    gameStore.getState().setBootSuccess(backend, rendererInfo);
+    syncTelemetryNow();
+
+    // Subscribe to quality, sensitivity & modal input-pause changes from HUD
     let lastQuality = effectiveQuality;
     let lastSensitivity = gameStore.getState().lookSensitivity;
-    let lastSettingsOpen = gameStore.getState().settingsOpen;
+    let lastPaused = gameStore.getState().settingsOpen || gameStore.getState().inventoryOpen;
 
     gameStore.subscribe((state) => {
       if (state.quality !== lastQuality) {
@@ -98,20 +222,33 @@ async function bootstrapEngine(): Promise<void> {
         lastSensitivity = state.lookSensitivity;
         sceneController?.setLookSensitivity(state.lookSensitivity);
       }
-      if (state.settingsOpen !== lastSettingsOpen) {
-        lastSettingsOpen = state.settingsOpen;
-        sceneController?.setInputEnabled(!state.settingsOpen);
+      const paused = state.settingsOpen || state.inventoryOpen;
+      if (paused !== lastPaused) {
+        lastPaused = paused;
+        sceneController?.setInputEnabled(!paused);
       }
     });
 
-    // Responsive resize handling (Desktop window resize & Mobile orientation change)
     const handleResize = () => {
       applyQualityScaling(engine, gameStore.getState().quality);
     };
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
 
-    // Throttled HUD telemetry bridge (~5 Hz) – keeps Preact decoupled from 60 FPS loop
+    // Non-blocking periodic IndexedDB autosave every 30 s + on tab hide/close
+    window.setInterval(() => {
+      void persistSave(true);
+    }, 30_000);
+    window.addEventListener('pagehide', () => {
+      void persistSave(true);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        void persistSave(true);
+      }
+    });
+
+    // Throttled HUD telemetry bridge (~5 Hz)
     let lastTelemetryTs = 0;
     engine.runRenderLoop(() => {
       sceneController?.stepAndRender();
@@ -119,18 +256,7 @@ async function bootstrapEngine(): Promise<void> {
       const now = performance.now();
       if (now - lastTelemetryTs >= 200 && sceneController) {
         lastTelemetryTs = now;
-        const stats = sceneController.getStats();
-        gameStore
-          .getState()
-          .setTelemetry(
-            stats.fps,
-            stats.drawCalls,
-            stats.activeBodies,
-            stats.gravity,
-            stats.loadedChunks,
-            stats.physicsChunks,
-            stats.player,
-          );
+        syncTelemetryNow();
       }
     });
   } catch (error) {

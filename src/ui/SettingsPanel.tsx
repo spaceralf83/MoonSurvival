@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { QUALITY_PRESETS, type QualityLevel } from '../config/qualityPresets';
 import type { ControlMode } from '../input/InputManager';
 import { useStore } from '../state/useStore';
@@ -11,7 +11,19 @@ const CONTROL_MODES: ReadonlyArray<{ id: ControlMode; label: string }> = [
   { id: 'touch', label: 'Touch Dual-Stick' },
 ];
 
-export function SettingsPanel() {
+interface SettingsPanelProps {
+  onSaveNow: () => void;
+  onExportSave: () => void;
+  onImportSaveFile: (file: File) => void;
+  onResetWorld: () => void;
+}
+
+export function SettingsPanel({
+  onSaveNow,
+  onExportSave,
+  onImportSaveFile,
+  onResetWorld,
+}: SettingsPanelProps) {
   const settingsOpen = useStore((s) => s.settingsOpen);
   const setSettingsOpen = useStore((s) => s.setSettingsOpen);
   const quality = useStore((s) => s.quality);
@@ -23,7 +35,10 @@ export function SettingsPanel() {
   const backend = useStore((s) => s.backend);
   const rendererInfo = useStore((s) => s.rendererInfo);
   const storage = useStore((s) => s.storage);
+  const lastSavedAt = useStore((s) => s.lastSavedAt);
   const installPromptAvailable = useStore((s) => s.installPromptAvailable);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -37,6 +52,10 @@ export function SettingsPanel() {
   }, [settingsOpen, setSettingsOpen]);
 
   if (!settingsOpen) return null;
+
+  const savedLabel = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : 'Noch nicht gespeichert';
 
   return (
     <div
@@ -55,9 +74,9 @@ export function SettingsPanel() {
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
-              System & Grafik
+              System, Spielstand & Grafik
             </h2>
-            <p class="text-xs text-slate-400">Cross-Device Presets, Steuerung & Offline-PWA</p>
+            <p class="text-xs text-slate-400">Offline-Savegames, Steuerung & Presets</p>
           </div>
           <button
             type="button"
@@ -66,6 +85,62 @@ export function SettingsPanel() {
           >
             ✕
           </button>
+        </div>
+
+        {/* Savegame Management (IndexedDB + .moonsave Export/Import) */}
+        <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium uppercase tracking-wider text-slate-300">
+              Offline-Spielstand
+            </span>
+            <span class="font-mono text-[11px] text-sky-300">{savedLabel}</span>
+          </div>
+
+          <div class="mt-2.5 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onSaveNow}
+              class="min-h-[36px] rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 cursor-pointer"
+            >
+              Jetzt speichern
+            </button>
+            <button
+              type="button"
+              onClick={onExportSave}
+              class="min-h-[36px] rounded-lg border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+            >
+              Export (.moonsave)
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              class="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 cursor-pointer"
+            >
+              Import (.moonsave)
+            </button>
+            <button
+              type="button"
+              onClick={onResetWorld}
+              class="min-h-[36px] rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+            >
+              Welt zurücksetzen
+            </button>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".moonsave,.json,application/octet-stream,application/json"
+            class="hidden"
+            onChange={(e) => {
+              const input = e.currentTarget as HTMLInputElement;
+              const file = input.files?.[0];
+              if (file) {
+                onImportSaveFile(file);
+                input.value = '';
+              }
+            }}
+          />
         </div>
 
         {/* Control Mode & Sensitivity */}

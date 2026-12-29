@@ -1,0 +1,204 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
+import { DEFAULT_WORLD_SEED } from '../terrain/lunarHeightmap';
+import { createDefaultInventory, sanitizeInventory, type InventoryMap } from '../survival/inventory';
+import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
+
+export const SAVE_SCHEMA_VERSION = 1;
+const DB_NAME = 'moonsurvival-db';
+const DB_VERSION = 1;
+const STORE_SAVES = 'saves';
+export const AUTOSAVE_SLOT_ID = 'autosave';
+
+export interface SavedPlayerState {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  jetpackFuel: number;
+  lampOn: boolean;
+}
+
+export interface MoonSaveData {
+  schemaVersion: number;
+  slotId: string;
+  saveName: string;
+  worldSeed: number;
+  savedAt: number;
+  playTimeSec: number;
+  player: SavedPlayerState;
+  suit: Pick<SuitVitals, 'oxygen' | 'power' | 'suitTempC' | 'health'>;
+  inventory: InventoryMap;
+  /** Delta list of depleted deterministic resource node IDs ("cx:cz:idx"). */
+  depletedNodeIds: string[];
+}
+
+interface MoonSurvivalDbSchema extends DBSchema {
+  saves: {
+    key: string;
+    value: MoonSaveData;
+  };
+}
+
+let dbPromise: Promise<IDBPDatabase<MoonSurvivalDbSchema>> | null = null;
+
+function getDb(): Promise<IDBPDatabase<MoonSurvivalDbSchema>> {
+  if (!dbPromise) {
+    dbPromise = openDB<MoonSurvivalDbSchema>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains(STORE_SAVES)) {
+          db.createObjectStore(STORE_SAVES, { keyPath: 'slotId' });
+        }
+      },
+    });
+  }
+  return dbPromise;
+}
+
+function clampNum(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+/**
+ * Validates and normalizes untrusted JSON into a safe MoonSaveData snapshot.
+ */
+export function validateMoonSaveData(raw: unknown): MoonSaveData {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Ungültige Spielstandsdatei (kein JSON-Objekt).');
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const version = obj.schemaVersion;
+  if (typeof version !== 'number' || version < 1 || version > SAVE_SCHEMA_VERSION) {
+    throw new Error(`Nicht unterstützte Spielstands-Version: ${String(version)}`);
+  }
+
+  const rawPlayer = (obj.player ?? {}) as Record<string, unknown>;
+  const rawSuit = (obj.suit ?? {}) as Record<string, unknown>;
+  const defaultSuit = createInitialSuitVitals();
+
+  const depletedRaw = Array.isArray(obj.depletedNodeIds) ? obj.depletedNodeIds : [];
+  const depletedNodeIds = Array.from(
+    new Set(depletedRaw.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length < 64)),
+  );
+
+  return {
+    schemaVersion: SAVE_SCHEMA_VERSION,
+    slotId: typeof obj.slotId === 'string' && obj.slotId ? obj.slotId : AUTOSAVE_SLOT_ID,
+    saveName: typeof obj.saveName === 'string' && obj.saveName ? obj.saveName : 'Mond-Mission',
+    worldSeed:
+      typeof obj.worldSeed === 'number' && Number.isFinite(obj.worldSeed)
+        ? Math.floor(obj.worldSeed)
+        : DEFAULT_WORLD_SEED,
+    savedAt: typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) ? obj.savedAt : Date.now(),
+    playTimeSec: clampNum(obj.playTimeSec, 0, 0, 1e9),
+    player: {
+      x: clampNum(rawPlayer.x, -5.8, -1e6, 1e6),
+      y: clampNum(rawPlayer.y, 1.5, -500, 5000),
+      z: clampNum(rawPlayer.z, -5.8, -1e6, 1e6),
+      yaw: clampNum(rawPlayer.yaw, 0.45, -1e4, 1e4),
+      pitch: clampNum(rawPlayer.pitch, 0.08, -1.5, 1.5),
+      jetpackFuel: clampNum(rawPlayer.jetpackFuel, 100, 0, 100),
+      lampOn: typeof rawPlayer.lampOn === 'boolean' ? rawPlayer.lampOn : true,
+    },
+    suit: {
+      oxygen: clampNum(rawSuit.oxygen, defaultSuit.oxygen, 0, 100),
+      power: clampNum(rawSuit.power, defaultSuit.power, 0, 100),
+      suitTempC: clampNum(rawSuit.suitTempC, defaultSuit.suitTempC, -200, 200),
+      health: clampNum(rawSuit.health, defaultSuit.health, 0, 100),
+    },
+    inventory: obj.inventory
+      ? sanitizeInventory(obj.inventory as Record<string, unknown>)
+      : createDefaultInventory(),
+    depletedNodeIds,
+  };
+}
+
+/**
+ * Encodes a MoonSaveData snapshot into a compact gzip-compressed `.moonsave` binary payload.
+ */
+export function encodeMoonSave(data: MoonSaveData): Uint8Array {
+  const json = JSON.stringify(data);
+  return gzipSync(strToU8(json), { level: 6 });
+}
+
+/**
+ * Decodes either a gzip-compressed `.moonsave` binary or plain UTF-8 JSON backup into validated MoonSaveData.
+ */
+export function decodeMoonSave(bytes: Uint8Array): MoonSaveData {
+  if (bytes.length === 0) {
+    throw new Error('Die ausgewählte .moonsave-Datei ist leer.');
+  }
+
+  let jsonText: string;
+  // Detect gzip magic bytes (0x1f 0x8b)
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const uncompressed = gunzipSync(bytes);
+    jsonText = strFromU8(uncompressed);
+  } else {
+    jsonText = strFromU8(bytes);
+  }
+
+  const parsed: unknown = JSON.parse(jsonText);
+  return validateMoonSaveData(parsed);
+}
+
+/** Persists a save snapshot into browser IndexedDB (100% offline). */
+export async function saveGameToIndexedDb(data: MoonSaveData): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await getDb();
+  await db.put(STORE_SAVES, { ...data, slotId: data.slotId || AUTOSAVE_SLOT_ID });
+}
+
+/** Loads a save snapshot from browser IndexedDB, returning null if none exists. */
+export async function loadGameFromIndexedDb(
+  slotId: string = AUTOSAVE_SLOT_ID,
+): Promise<MoonSaveData | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  try {
+    const db = await getDb();
+    const record = await db.get(STORE_SAVES, slotId);
+    return record ? validateMoonSaveData(record) : null;
+  } catch (err) {
+    console.warn('[MoonSurvival] Failed to load save from IndexedDB:', err);
+    return null;
+  }
+}
+
+/** Deletes a save slot from IndexedDB (for starting a fresh lunar mission). */
+export async function clearSavedGame(slotId: string = AUTOSAVE_SLOT_ID): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await getDb();
+  await db.delete(STORE_SAVES, slotId);
+}
+
+/** Triggers a browser file download of a compressed `.moonsave` backup. */
+export function downloadMoonSaveFile(data: MoonSaveData): string {
+  const bytes = encodeMoonSave(data);
+  const blobBuffer = new Uint8Array(bytes.byteLength);
+  blobBuffer.set(bytes);
+  const blob = new Blob([blobBuffer], { type: 'application/octet-stream' });
+  const now = new Date(data.savedAt);
+  const stamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+    '-',
+    String(now.getHours()).padStart(2, '0'),
+    String(now.getMinutes()).padStart(2, '0'),
+  ].join('');
+  const filename = `moonsurvival-${stamp}.moonsave`;
+
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  return filename;
+}

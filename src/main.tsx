@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import './index.css';
 
+import type { ModuleKind } from './building/baseCatalog';
 import { configureBabylonOffline } from './config/babylonOffline';
 import { applyQualityScaling, createLunarEngine } from './engine/createEngine';
 import { createMoonScene, type MoonSceneController } from './engine/MoonScene';
@@ -65,6 +66,38 @@ function handleDropCrate() {
 
 function handleToggleLamp() {
   sceneController?.toggleHelmetLamp();
+}
+
+function handleToggleBuildMode() {
+  if (!sceneController) return;
+  const next = !gameStore.getState().buildMode;
+  sceneController.setBuildMode(next);
+  syncTelemetryNow();
+}
+
+function handleSelectModuleKind(kind: ModuleKind) {
+  if (!sceneController) return;
+  sceneController.selectModuleKind(kind);
+  syncTelemetryNow();
+}
+
+function handleRotateBuild() {
+  sceneController?.rotateBuildGhost();
+  syncTelemetryNow();
+}
+
+function handlePlaceBuild() {
+  if (sceneController?.placeCurrentGhost()) {
+    syncTelemetryNow();
+    void persistSave(true);
+  }
+}
+
+function handleDismantleBuild() {
+  if (sceneController?.dismantleTargetedModule()) {
+    syncTelemetryNow();
+    void persistSave(true);
+  }
 }
 
 async function handleToggleInspector() {
@@ -151,6 +184,11 @@ if (hudRoot) {
     <App
       onDropCrate={handleDropCrate}
       onToggleLamp={handleToggleLamp}
+      onToggleBuildMode={handleToggleBuildMode}
+      onSelectModuleKind={handleSelectModuleKind}
+      onRotateBuild={handleRotateBuild}
+      onPlaceBuild={handlePlaceBuild}
+      onDismantleBuild={handleDismantleBuild}
       onToggleInspector={handleToggleInspector}
       onTouchMove={handleTouchMove}
       onTouchLook={handleTouchLook}
@@ -168,7 +206,7 @@ if (hudRoot) {
   );
 }
 
-// 4. Boot Babylon.js engine + IndexedDB autosave restore + Phase 2 survival loop
+// 4. Boot Babylon.js engine + IndexedDB autosave restore + Phase 3 survival & base loop
 async function bootstrapEngine(): Promise<void> {
   const canvas = document.getElementById('render-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
@@ -207,7 +245,6 @@ async function bootstrapEngine(): Promise<void> {
     gameStore.getState().setBootSuccess(backend, rendererInfo);
     syncTelemetryNow();
 
-    // Subscribe to quality, sensitivity & modal input-pause changes from HUD
     let lastQuality = effectiveQuality;
     let lastSensitivity = gameStore.getState().lookSensitivity;
     let lastPaused = gameStore.getState().settingsOpen || gameStore.getState().inventoryOpen;

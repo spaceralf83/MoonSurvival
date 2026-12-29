@@ -4,6 +4,7 @@ import { QUALITY_PRESETS } from '../config/qualityPresets';
 interface HudOverlayProps {
   onDropCrate: () => void;
   onToggleLamp: () => void;
+  onToggleBuildMode: () => void;
   onToggleInspector: () => void;
   onEmergencyRescue: () => void;
 }
@@ -47,6 +48,7 @@ function VitalBar({
 export function HudOverlay({
   onDropCrate,
   onToggleLamp,
+  onToggleBuildMode,
   onToggleInspector,
   onEmergencyRescue,
 }: HudOverlayProps) {
@@ -61,6 +63,8 @@ export function HudOverlay({
   const inventory = useStore((s) => s.inventory);
   const targetNode = useStore((s) => s.targetNode);
   const isMining = useStore((s) => s.isMining);
+  const base = useStore((s) => s.base);
+  const buildMode = useStore((s) => s.buildMode);
   const notice = useStore((s) => s.notice);
   const quality = useStore((s) => s.quality);
   const touchControlsActive = useStore((s) => s.touchControlsActive);
@@ -86,17 +90,19 @@ export function HudOverlay({
         <div class="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none">
           <span
             class={`h-2 w-2 rounded-full transition-all ${
-              isMining
-                ? 'scale-125 bg-amber-300 shadow-[0_0_12px_#fbbf24]'
-                : targetNode
-                  ? 'scale-110 bg-cyan-300 shadow-[0_0_10px_#22d3ee]'
-                  : pointerLocked || touchControlsActive
-                    ? 'bg-sky-300/85 shadow-[0_0_6px_#38bdf8]'
-                    : 'bg-slate-200/45'
+              buildMode
+                ? 'scale-110 bg-emerald-300 shadow-[0_0_10px_#34d399]'
+                : isMining
+                  ? 'scale-125 bg-amber-300 shadow-[0_0_12px_#fbbf24]'
+                  : targetNode
+                    ? 'scale-110 bg-cyan-300 shadow-[0_0_10px_#22d3ee]'
+                    : pointerLocked || touchControlsActive
+                      ? 'bg-sky-300/85 shadow-[0_0_6px_#38bdf8]'
+                      : 'bg-slate-200/45'
             }`}
           />
 
-          {targetNode && (
+          {!buildMode && targetNode && (
             <div class="mt-3 rounded-xl border border-cyan-400/50 bg-slate-950/85 px-3 py-1.5 text-center backdrop-blur-md shadow-xl">
               <div class="flex items-center justify-center gap-2 text-xs font-semibold text-cyan-200">
                 <span>{targetNode.name}</span>
@@ -112,7 +118,7 @@ export function HudOverlay({
               </div>
               <div class="mt-1 text-[10px] font-mono text-slate-300">
                 {touchControlsActive
-                  ? 'Button „Abbauen“ halten'
+                  ? 'Button „Abbau“ halten'
                   : pointerLocked
                     ? 'Linksklick oder [E] halten'
                     : '[E] halten zum Abbauen'}
@@ -124,7 +130,7 @@ export function HudOverlay({
 
       {/* Top Bar */}
       <div class="flex items-start justify-between gap-2">
-        {/* Left: Telemetry + EVA Suit Vitals */}
+        {/* Left: Telemetry + EVA Suit Vitals + Base Network Status */}
         <div class="flex flex-col gap-2">
           <div class="pointer-events-auto rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-2 backdrop-blur-md shadow-lg">
             <div class="flex items-center gap-2">
@@ -133,7 +139,7 @@ export function HudOverlay({
                 MoonSurvival
               </span>
               <span class="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
-                P2
+                P3
               </span>
             </div>
 
@@ -199,10 +205,38 @@ export function HudOverlay({
 
             {suit.inSupplyZone && (
               <div class="pt-0.5 text-[10px] font-medium text-cyan-300">
-                ● Lander-Versorgung aktiv (O₂ & Akku laden)
+                ● {base.playerInBaseSupply ? 'Basis-Habitat-Versorgung aktiv' : 'Lander-Versorgung aktiv'}
               </div>
             )}
           </div>
+
+          {/* Local Lunar Base Power & Oxygen Network Telemetry */}
+          {base.totalModules > 0 && (
+            <div class="rounded-xl border border-sky-500/35 bg-slate-950/80 px-3 py-2 backdrop-blur-md shadow-lg text-[10px] font-mono space-y-1">
+              <div class="flex items-center justify-between gap-2 text-sky-300 font-semibold uppercase tracking-wider">
+                <span>Basis-Netz ({base.totalModules})</span>
+                <span class={base.anyPowered ? 'text-emerald-300' : 'text-rose-400'}>
+                  {base.anyPowered ? 'STROM OK' : 'STROMMANGEL'}
+                </span>
+              </div>
+              <div class="flex items-center justify-between gap-2 text-slate-300">
+                <span>
+                  +{base.totalPowerGenKw.toFixed(1)} / -{base.totalPowerDemandKw.toFixed(1)} kW
+                </span>
+                <span class="text-amber-300">
+                  Akku {base.totalBatteryCapacity > 0 ? `${base.batteryPercent}%` : '—'}
+                </span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class={base.anyOxygenated ? 'text-cyan-300' : 'text-slate-400'}>
+                  O₂-Netz: {base.anyOxygenated ? 'Aktiv' : 'Inaktiv'}
+                </span>
+                {base.nearCraftingStation && (
+                  <span class="text-emerald-300 font-sans font-medium">● Werkbank bereit</span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Center: EVA Compass & Lunar Coordinates */}
@@ -226,6 +260,20 @@ export function HudOverlay({
         <div class="pointer-events-auto flex flex-wrap justify-end gap-2">
           <button
             type="button"
+            onClick={onToggleBuildMode}
+            aria-pressed={buildMode}
+            class={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur-md transition active:scale-95 cursor-pointer ${
+              buildMode
+                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.3)]'
+                : 'border-emerald-500/40 bg-slate-950/80 text-emerald-200 hover:border-emerald-400'
+            }`}
+            title="Basis-Baumodus umschalten (Taste B)"
+          >
+            Bauen {buildMode ? 'AN' : '(B)'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setInventoryOpen(!inventoryOpen)}
             aria-expanded={inventoryOpen}
             class={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-medium backdrop-blur-md transition active:scale-95 cursor-pointer ${
@@ -233,7 +281,7 @@ export function HudOverlay({
                 ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
                 : 'border-cyan-500/40 bg-slate-950/80 text-cyan-200 hover:border-cyan-400'
             }`}
-            title="EVA-Inventar & Feldsynthese (Taste I)"
+            title="EVA-Inventar & Basis-Werkbank (Taste I)"
           >
             Inventar ({totalResources})
           </button>
@@ -254,7 +302,7 @@ export function HudOverlay({
           <button
             type="button"
             onClick={onDropCrate}
-            class="hidden md:inline-flex items-center min-h-[40px] rounded-xl border border-amber-500/40 bg-slate-950/80 px-3 py-2 text-xs font-medium text-amber-200 backdrop-blur-md transition hover:border-amber-400 hover:bg-slate-900 active:scale-95 cursor-pointer"
+            class="hidden lg:inline-flex items-center min-h-[40px] rounded-xl border border-amber-500/40 bg-slate-950/80 px-3 py-2 text-xs font-medium text-amber-200 backdrop-blur-md transition hover:border-amber-400 hover:bg-slate-900 active:scale-95 cursor-pointer"
             title="Wirft eine Versorgungskiste vor dir ab (1/6 g)"
           >
             + Kiste ({activeBodies})
@@ -285,42 +333,44 @@ export function HudOverlay({
         </div>
       </div>
 
-      {/* Transient Event Toast (Mining pickup, Crafting, Save) */}
+      {/* Transient Event Toast (Mining pickup, Base placement, Crafting, Save) */}
       {notice && (
-        <div class="fixed bottom-24 left-1/2 -translate-x-1/2 z-25 pointer-events-none">
+        <div class="fixed bottom-36 left-1/2 -translate-x-1/2 z-25 pointer-events-none">
           <div class="rounded-xl border border-sky-400/50 bg-slate-950/90 px-4 py-1.5 text-xs font-medium text-sky-100 shadow-xl backdrop-blur-md">
             {notice}
           </div>
         </div>
       )}
 
-      {/* Bottom EVA Jetpack Bar + Control Hints */}
-      <div class="flex flex-col items-center gap-2">
-        <div class="flex items-center gap-2.5 rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-1.5 backdrop-blur-md">
-          <span class="text-[10px] font-mono uppercase tracking-wider text-sky-300">
-            EVA Jetpack
-          </span>
-          <div class="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
-            <div
-              class={`h-full transition-all duration-150 ${
-                player.jetpackFuel > 25 ? 'bg-sky-400' : 'bg-amber-400'
-              }`}
-              style={{ width: `${player.jetpackFuel}%` }}
-            />
+      {/* Bottom EVA Jetpack Bar + Control Hints (hidden while BuildBar occupies bottom) */}
+      {!buildMode && (
+        <div class="flex flex-col items-center gap-2">
+          <div class="flex items-center gap-2.5 rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-1.5 backdrop-blur-md">
+            <span class="text-[10px] font-mono uppercase tracking-wider text-sky-300">
+              EVA Jetpack
+            </span>
+            <div class="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
+              <div
+                class={`h-full transition-all duration-150 ${
+                  player.jetpackFuel > 25 ? 'bg-sky-400' : 'bg-amber-400'
+                }`}
+                style={{ width: `${player.jetpackFuel}%` }}
+              />
+            </div>
+            <span class="w-8 text-right text-[10px] font-mono text-slate-300">
+              {player.jetpackFuel}%
+            </span>
           </div>
-          <span class="w-8 text-right text-[10px] font-mono text-slate-300">
-            {player.jetpackFuel}%
-          </span>
-        </div>
 
-        {!touchControlsActive && (
-          <div class="rounded-full border border-slate-800/80 bg-slate-950/70 px-3.5 py-1 text-[11px] text-slate-400 backdrop-blur-sm">
-            {pointerLocked
-              ? 'WASD: Gehen · Leertaste: Sprung/Jetpack · LMB/E: Abbauen · I: Inventar · F: Lampe · ESC: Maus frei'
-              : 'Klick: Maus-Steuerung · WASD: Bewegen · E: Abbauen · I: Inventar · F: Lampe'}
-          </div>
-        )}
-      </div>
+          {!touchControlsActive && (
+            <div class="rounded-full border border-slate-800/80 bg-slate-950/70 px-3.5 py-1 text-[11px] text-slate-400 backdrop-blur-sm">
+              {pointerLocked
+                ? 'WASD: Gehen · Leertaste: Sprung/Jetpack · LMB/E: Abbauen · B: Basis bauen · I: Inventar · F: Lampe'
+                : 'Klick: Maus-Steuerung · WASD: Bewegen · B: Basis bauen · E: Abbauen · I: Inventar'}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Emergency Recovery Overlay when EVA health hits 0 */}
       {suit.incapacitated && (

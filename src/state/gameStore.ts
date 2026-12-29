@@ -2,11 +2,15 @@ import { createStore } from 'zustand/vanilla';
 import { detectDefaultQualityPreset, type QualityLevel } from '../config/qualityPresets';
 import type { RenderBackend } from '../engine/createEngine';
 import { LUNAR_GRAVITY } from '../engine/createPhysics';
+import type { TargetedBaseModuleInfo } from '../engine/MoonScene';
 import { resolveTouchControlsEnabled, type ControlMode } from '../input/InputManager';
 import type { PlayerTelemetry } from '../player/LunarPlayerController';
 import { createDefaultInventory, type InventoryMap } from '../survival/inventory';
 import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
 import type { TargetedResourceNode } from '../world/ResourceNodeManager';
+import type { ModuleKind } from '../building/baseCatalog';
+import { createEmptyBaseSimState, type BaseSimulationState } from '../building/baseSimulation';
+import type { PlacementCandidate } from '../building/snapping';
 
 export interface StorageStatus {
   persisted: boolean | null;
@@ -26,6 +30,11 @@ export interface TelemetrySnapshot {
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
   isMining: boolean;
+  base: BaseSimulationState;
+  buildMode: boolean;
+  selectedModuleKind: ModuleKind;
+  buildPreview: PlacementCandidate | null;
+  targetedModule: TargetedBaseModuleInfo | null;
 }
 
 export interface GameHudState {
@@ -44,11 +53,16 @@ export interface GameHudState {
   physicsChunks: number;
   player: PlayerTelemetry;
 
-  // Phase 2 Survival, Mining & Persistence state
+  // Phase 2 & 3 Survival, Mining, Base Building & Persistence state
   suit: SuitVitals;
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
   isMining: boolean;
+  base: BaseSimulationState;
+  buildMode: boolean;
+  selectedModuleKind: ModuleKind;
+  buildPreview: PlacementCandidate | null;
+  targetedModule: TargetedBaseModuleInfo | null;
   inventoryOpen: boolean;
   lastSavedAt: number | null;
   notice: string | null;
@@ -156,6 +170,11 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     inventory: createDefaultInventory(),
     targetNode: null,
     isMining: false,
+    base: createEmptyBaseSimState(),
+    buildMode: false,
+    selectedModuleKind: 'solar_panel',
+    buildPreview: null,
+    targetedModule: null,
     inventoryOpen: false,
     lastSavedAt: null,
     notice: null,
@@ -193,6 +212,11 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         inventory: snapshot.inventory,
         targetNode: snapshot.targetNode,
         isMining: snapshot.isMining,
+        base: snapshot.base,
+        buildMode: snapshot.buildMode,
+        selectedModuleKind: snapshot.selectedModuleKind,
+        buildPreview: snapshot.buildPreview,
+        targetedModule: snapshot.targetedModule,
       }),
     setInventoryOpen: (inventoryOpen) =>
       set((state) => ({

@@ -3,8 +3,9 @@ import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
 import { DEFAULT_WORLD_SEED } from '../terrain/lunarHeightmap';
 import { createDefaultInventory, sanitizeInventory, type InventoryMap } from '../survival/inventory';
 import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
+import { MODULE_CATALOG, type ModuleKind, type PlacedModuleRecord } from '../building/baseCatalog';
 
-export const SAVE_SCHEMA_VERSION = 1;
+export const SAVE_SCHEMA_VERSION = 2;
 const DB_NAME = 'moonsurvival-db';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
@@ -32,6 +33,10 @@ export interface MoonSaveData {
   inventory: InventoryMap;
   /** Delta list of depleted deterministic resource node IDs ("cx:cz:idx"). */
   depletedNodeIds: string[];
+  /** Placed lunar base modules persisted in Schema v2 (empty array for v1 imports). */
+  placedModules: PlacedModuleRecord[];
+  /** Total stored battery energy across placed base networks. */
+  baseStoredEnergy: number;
 }
 
 interface MoonSurvivalDbSchema extends DBSchema {
@@ -61,8 +66,29 @@ function clampNum(val: unknown, fallback: number, min: number, max: number): num
   return Math.max(min, Math.min(max, val));
 }
 
+function sanitizePlacedModules(raw: unknown): PlacedModuleRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: PlacedModuleRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const kind = rec.kind;
+    if (typeof kind !== 'string' || !(kind in MODULE_CATALOG)) continue;
+    if (typeof rec.id !== 'string' || !rec.id || rec.id.length > 64) continue;
+    valid.push({
+      id: rec.id,
+      kind: kind as ModuleKind,
+      x: clampNum(rec.x, 0, -1e6, 1e6),
+      y: clampNum(rec.y, 0, -500, 5000),
+      z: clampNum(rec.z, 0, -1e6, 1e6),
+      rotationY: clampNum(rec.rotationY, 0, -1e4, 1e4),
+    });
+  }
+  return valid;
+}
+
 /**
- * Validates and normalizes untrusted JSON into a safe MoonSaveData snapshot.
+ * Validates and normalizes untrusted JSON (Schema v1 or v2) into a safe MoonSaveData snapshot.
  */
 export function validateMoonSaveData(raw: unknown): MoonSaveData {
   if (!raw || typeof raw !== 'object') {
@@ -113,6 +139,8 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       ? sanitizeInventory(obj.inventory as Record<string, unknown>)
       : createDefaultInventory(),
     depletedNodeIds,
+    placedModules: sanitizePlacedModules(obj.placedModules),
+    baseStoredEnergy: clampNum(obj.baseStoredEnergy, 0, 0, 1e7),
   };
 }
 

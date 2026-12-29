@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   addItem,
   applyRecipe,
+  BASE_RECIPES,
   canCraftRecipe,
   consumeItem,
-  createDefaultInventory,
   FIELD_RECIPES,
+  type InventoryMap,
 } from '../src/survival/inventory';
 import {
   computeLunarAmbientTemp,
@@ -23,9 +24,8 @@ import { DEFAULT_WORLD_SEED } from '../src/terrain/lunarHeightmap';
 import { generateChunkResourceNodes } from '../src/world/resourceNodes';
 
 describe('EVA Suit Survival Simulation', () => {
-  it('drains O2 and power away from the lander and recharges rapidly on the landing pad', () => {
+  it('drains O2 and power away from the lander and recharges rapidly on the landing pad or powered habitat', () => {
     let suit = createInitialSuitVitals();
-    // Simulate 10 seconds of sprinting & mining in a cold crater far from the lander
     for (let i = 0; i < 40; i++) {
       suit = stepSuitSimulation(suit, {
         dtSec: 0.25,
@@ -40,20 +40,20 @@ describe('EVA Suit Survival Simulation', () => {
     expect(suit.oxygen).toBeLessThan(95);
     expect(suit.power).toBeLessThan(85);
     expect(suit.ambientTempC).toBeLessThan(-50);
-    // Thermal loop keeps internal suit comfortable while battery still has power
     expect(suit.suitTempC).toBeCloseTo(21, 0);
 
-    // Return to Lander Supply Field -> rapid O2 & power recharge
+    // Standing near a powered & oxygenated base habitat far from the lander recharges vitals too
     const oxygenBefore = suit.oxygen;
     const powerBefore = suit.power;
     for (let i = 0; i < 8; i++) {
       suit = stepSuitSimulation(suit, {
         dtSec: 0.25,
-        distanceToLander: 2.0,
+        distanceToLander: 85,
         craterDelta: 0,
         lampOn: false,
         isMining: false,
         isSprinting: false,
+        inBaseSupply: true,
       });
     }
     expect(suit.inSupplyZone).toBe(true);
@@ -67,11 +67,18 @@ describe('EVA Suit Survival Simulation', () => {
   });
 });
 
-describe('Inventory & Field Crafting', () => {
-  it('crafts O2 canisters from water ice and battery cells from ore + regolith', () => {
-    let inv = createDefaultInventory();
+describe('Inventory, Field Synthesis & Base Crafting', () => {
+  it('crafts O2 canisters and battery cells via field recipes and high-efficiency base station recipes', () => {
+    let inv: InventoryMap = {
+      regolith: 0,
+      ice: 0,
+      ore: 0,
+      o2_canister: 1,
+      battery_cell: 1,
+    };
     const o2Recipe = FIELD_RECIPES.find((r) => r.id === 'craft_o2')!;
     const batRecipe = FIELD_RECIPES.find((r) => r.id === 'craft_battery')!;
+    const baseO2 = BASE_RECIPES.find((r) => r.id === 'base_o2_efficient')!;
 
     expect(canCraftRecipe(inv, o2Recipe)).toBe(false);
     inv = addItem(inv, 'ice', 3);
@@ -81,7 +88,12 @@ describe('Inventory & Field Crafting', () => {
     expect(afterO2.ice).toBe(1);
     expect(afterO2.o2_canister).toBe(2);
 
-    inv = addItem(afterO2, 'ore', 2);
+    // Base Crafting Station converts the last 1x ice into a full O2 canister
+    const afterBaseO2 = applyRecipe(afterO2, baseO2)!;
+    expect(afterBaseO2.ice).toBe(0);
+    expect(afterBaseO2.o2_canister).toBe(3);
+
+    inv = addItem(afterBaseO2, 'ore', 2);
     inv = addItem(inv, 'regolith', 1);
     const afterBat = applyRecipe(inv, batRecipe)!;
     expect(afterBat.ore).toBe(0);
@@ -89,7 +101,7 @@ describe('Inventory & Field Crafting', () => {
     expect(afterBat.battery_cell).toBe(2);
 
     const afterUse = consumeItem(afterBat, 'o2_canister', 1)!;
-    expect(afterUse.o2_canister).toBe(1);
+    expect(afterUse.o2_canister).toBe(2);
   });
 });
 
@@ -108,8 +120,8 @@ describe('Deterministic Resource Nodes', () => {
   });
 });
 
-describe('.moonsave Compression & Schema Validation', () => {
-  it('round-trips a full MoonSaveData snapshot through gzip .moonsave encoding', () => {
+describe('.moonsave Schema v2 Compression & Backward Compatibility', () => {
+  it('round-trips a full v2 MoonSaveData snapshot with placed base modules through gzip encoding', () => {
     const snapshot: MoonSaveData = {
       schemaVersion: SAVE_SCHEMA_VERSION,
       slotId: AUTOSAVE_SLOT_ID,
@@ -140,15 +152,38 @@ describe('.moonsave Compression & Schema Validation', () => {
         battery_cell: 1,
       },
       depletedNodeIds: ['starter:regolith:0', '0:0:2'],
+      placedModules: [
+        { id: 'mod_1', kind: 'solar_panel', x: 10.5, y: 0.2, z: 8.0, rotationY: 0.78 },
+        { id: 'mod_2', kind: 'habitat', x: 14.0, y: 0.2, z: 12.0, rotationY: 0 },
+      ],
+      baseStoredEnergy: 42.5,
     };
 
     const compressed = encodeMoonSave(snapshot);
-    // Verify gzip magic header (0x1f 0x8b)
     expect(compressed[0]).toBe(0x1f);
     expect(compressed[1]).toBe(0x8b);
 
     const restored = decodeMoonSave(compressed);
     expect(restored).toEqual(snapshot);
+  });
+
+  it('upgrades legacy Schema v1 saves cleanly with empty placedModules', () => {
+    const legacyV1 = new TextEncoder().encode(
+      JSON.stringify({
+        schemaVersion: 1,
+        worldSeed: DEFAULT_WORLD_SEED,
+        player: { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, jetpackFuel: 90, lampOn: true },
+        suit: { oxygen: 80, power: 80, suitTempC: 21, health: 100 },
+        inventory: { regolith: 3, ice: 1, ore: 2, o2_canister: 1, battery_cell: 1 },
+        depletedNodeIds: ['starter:ice:2'],
+      }),
+    );
+
+    const upgraded = decodeMoonSave(legacyV1);
+    expect(upgraded.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
+    expect(upgraded.placedModules).toEqual([]);
+    expect(upgraded.baseStoredEnergy).toBe(0);
+    expect(upgraded.depletedNodeIds).toEqual(['starter:ice:2']);
   });
 
   it('rejects unsupported save schema versions', () => {

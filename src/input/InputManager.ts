@@ -17,10 +17,20 @@ export interface InputFrame {
   jumpHeld: boolean;
   /** Held mining laser trigger (LMB while pointer-locked, E key, Gamepad RT, or Touch button). */
   mineHeld: boolean;
+  /** Edge-triggered primary click (LMB while pointer-locked) for placing build modules. */
+  primaryClickJustPressed: boolean;
   /** Edge-triggered helmet spotlight toggle. */
   toggleLampJustPressed: boolean;
   /** Edge-triggered inventory panel toggle (I or Tab). */
   toggleInventoryJustPressed: boolean;
+  /** Edge-triggered Build Mode toggle (B). */
+  toggleBuildJustPressed: boolean;
+  /** Edge-triggered ghost rotation by 45° (R). */
+  rotateBuildJustPressed: boolean;
+  /** Edge-triggered dismantle aimed module (X). */
+  dismantleJustPressed: boolean;
+  /** Module hotbar slot pressed this frame (0..5 for keys 1..6), or null. */
+  selectBuildSlot: number | null;
 }
 
 /**
@@ -60,6 +70,11 @@ export class InputManager {
   private jumpQueued = false;
   private lampQueued = false;
   private inventoryQueued = false;
+  private buildQueued = false;
+  private rotateQueued = false;
+  private dismantleQueued = false;
+  private primaryClickQueued = false;
+  private buildSlotQueued: number | null = null;
   private prevGamepadJump = false;
   private prevGamepadLamp = false;
 
@@ -98,6 +113,21 @@ export class InputManager {
     if (code === 'KeyF' && !this.keys.has('KeyF')) {
       this.lampQueued = true;
     }
+    if (code === 'KeyB' && !this.keys.has('KeyB')) {
+      this.buildQueued = true;
+    }
+    if (code === 'KeyR' && !this.keys.has('KeyR')) {
+      this.rotateQueued = true;
+    }
+    if (code === 'KeyX' && !this.keys.has('KeyX')) {
+      this.dismantleQueued = true;
+    }
+    if (code.startsWith('Digit') && code.length === 6) {
+      const idx = Number(code[5]) - 1;
+      if (idx >= 0 && idx <= 5) {
+        this.buildSlotQueued = idx;
+      }
+    }
 
     this.keys.add(code);
 
@@ -135,6 +165,7 @@ export class InputManager {
     if (e.button === 0) {
       if (this.pointerLocked) {
         this.mouseLeftHeld = true;
+        this.primaryClickQueued = true;
         return;
       }
       // Request Pointer Lock on desktop mouse click; also allow drag-look fallback if blocked
@@ -318,8 +349,13 @@ export class InputManager {
       jumpJustPressed: this.jumpQueued,
       jumpHeld,
       mineHeld,
+      primaryClickJustPressed: this.primaryClickQueued,
       toggleLampJustPressed: this.lampQueued,
       toggleInventoryJustPressed: this.inventoryQueued,
+      toggleBuildJustPressed: this.buildQueued,
+      rotateBuildJustPressed: this.rotateQueued,
+      dismantleJustPressed: this.dismantleQueued,
+      selectBuildSlot: this.buildSlotQueued,
     };
 
     this.accumYaw = 0;
@@ -327,6 +363,11 @@ export class InputManager {
     this.jumpQueued = false;
     this.lampQueued = false;
     this.inventoryQueued = false;
+    this.buildQueued = false;
+    this.rotateQueued = false;
+    this.dismantleQueued = false;
+    this.primaryClickQueued = false;
+    this.buildSlotQueued = null;
 
     return frame;
   }

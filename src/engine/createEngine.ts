@@ -69,8 +69,15 @@ export async function createLunarEngine(
       ? engine.getInfo().renderer || engine.description || 'WebGL2 Renderer'
       : engine.description || 'WebGPU Adapter';
 
+  const softwareGpu = isSoftwareRenderer(rendererInfo);
+  if (softwareGpu && engine instanceof Engine) {
+    engine.disableUniformBuffers = true;
+    engine.disableVertexArrayObjects = true;
+    engine.getCaps().vertexArrayObject = false;
+  }
+
   const effectiveQuality: QualityLevel =
-    !hasSavedPreference && isSoftwareRenderer(rendererInfo) ? 'low' : initialQuality;
+    !hasSavedPreference && softwareGpu ? 'low' : initialQuality;
 
   applyQualityScaling(engine, effectiveQuality);
 

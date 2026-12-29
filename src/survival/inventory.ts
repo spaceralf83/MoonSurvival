@@ -65,9 +65,10 @@ export const ITEM_ORDER: readonly ItemId[] = [
 export type InventoryMap = Record<ItemId, number>;
 
 export interface FieldRecipe {
-  id: 'craft_o2' | 'craft_battery';
+  id: 'craft_o2' | 'craft_battery' | 'base_o2_efficient' | 'base_battery_efficient' | 'base_regolith_refine';
   label: string;
   description: string;
+  requiresCraftingStation?: boolean;
   inputs: Partial<Record<ItemId, number>>;
   output: { item: ItemId; count: number };
 }
@@ -75,8 +76,8 @@ export interface FieldRecipe {
 export const FIELD_RECIPES: readonly FieldRecipe[] = [
   {
     id: 'craft_o2',
-    label: 'O₂-Elektrolyse',
-    description: 'Spaltet Wassereis in atembaren Sauerstoff für einen EVA-Kanister.',
+    label: 'O₂-Elektrolyse (Anzug)',
+    description: 'Spaltet Wassereis im Anzug in atembaren Sauerstoff für einen EVA-Kanister.',
     inputs: { ice: 2 },
     output: { item: 'o2_canister', count: 1 },
   },
@@ -89,11 +90,40 @@ export const FIELD_RECIPES: readonly FieldRecipe[] = [
   },
 ];
 
+export const BASE_RECIPES: readonly FieldRecipe[] = [
+  {
+    id: 'base_o2_efficient',
+    label: 'Hochdruck-O₂-Abfüllung',
+    description: 'Doppelte Effizienz an einer mit Strom versorgten Crafting-Station.',
+    requiresCraftingStation: true,
+    inputs: { ice: 1 },
+    output: { item: 'o2_canister', count: 1 },
+  },
+  {
+    id: 'base_battery_efficient',
+    label: 'Präzisions-Akkuzelle',
+    description: 'Spart Ilmenit-Erz durch automatisierte Werkbank-Fertigung.',
+    requiresCraftingStation: true,
+    inputs: { ore: 1, regolith: 1 },
+    output: { item: 'battery_cell', count: 1 },
+  },
+  {
+    id: 'base_regolith_refine',
+    label: 'Regolith-Sinter-Raffination',
+    description: 'Extrahiert wertvolles Ilmenit-Erz aus abgebautem Mond-Regolith.',
+    requiresCraftingStation: true,
+    inputs: { regolith: 3 },
+    output: { item: 'ore', count: 1 },
+  },
+];
+
+export const ALL_RECIPES: readonly FieldRecipe[] = [...FIELD_RECIPES, ...BASE_RECIPES];
+
 export function createDefaultInventory(): InventoryMap {
   return {
-    regolith: 0,
-    ice: 0,
-    ore: 0,
+    regolith: 5,
+    ice: 2,
+    ore: 4,
     o2_canister: 1,
     battery_cell: 1,
   };

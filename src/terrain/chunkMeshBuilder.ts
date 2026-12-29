@@ -28,7 +28,7 @@ export interface ChunkMeshPayload {
   normals: Float32Array;
   uvs: Float32Array;
   colors: Float32Array;
-  indices: Uint32Array;
+  indices: Uint16Array;
   /** Packed 4x4 column-major transform matrices (16 floats each) for basalt rock ThinInstances. */
   rockMatrices: Float32Array;
   rockCount: number;
@@ -57,7 +57,7 @@ export function buildChunkMeshData(req: ChunkBuildRequest): ChunkMeshPayload {
   const normals = new Float32Array(totalVerts * 3);
   const uvs = new Float32Array(totalVerts * 2);
   const colors = new Float32Array(totalVerts * 4);
-  const indices = new Uint32Array(totalIndices);
+  const indices = new Uint16Array(totalIndices);
 
   const worldOriginX = cx * CHUNK_SIZE;
   const worldOriginZ = cz * CHUNK_SIZE;

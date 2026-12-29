@@ -1,5 +1,7 @@
 import { useStore } from '../state/useStore';
+import type { ModuleKind } from '../building/baseCatalog';
 import type { FieldRecipe } from '../survival/inventory';
+import { BuildBar } from './BuildBar';
 import { HudOverlay } from './HudOverlay';
 import { InventoryPanel } from './InventoryPanel';
 import { SettingsPanel } from './SettingsPanel';
@@ -9,6 +11,11 @@ import { TouchControls } from './TouchControls';
 interface AppProps {
   onDropCrate: () => void;
   onToggleLamp: () => void;
+  onToggleBuildMode: () => void;
+  onSelectModuleKind: (kind: ModuleKind) => void;
+  onRotateBuild: () => void;
+  onPlaceBuild: () => void;
+  onDismantleBuild: () => void;
   onToggleInspector: () => void;
   onTouchMove: (x: number, z: number, sprint: boolean) => void;
   onTouchLook: (dxPx: number, dyPx: number) => void;
@@ -26,6 +33,11 @@ interface AppProps {
 export function App({
   onDropCrate,
   onToggleLamp,
+  onToggleBuildMode,
+  onSelectModuleKind,
+  onRotateBuild,
+  onPlaceBuild,
+  onDismantleBuild,
   onToggleInspector,
   onTouchMove,
   onTouchLook,
@@ -51,7 +63,7 @@ export function App({
             MoonSurvival
           </p>
           <p class="mt-1 text-xs text-slate-400">
-            Lade Mondoberfläche, Spielstand & Havok 1/6 g Physik…
+            Lade Mondoberfläche, Basisnetz & Havok 1/6 g Physik…
           </p>
         </div>
       )}
@@ -79,8 +91,16 @@ export function App({
       <HudOverlay
         onDropCrate={onDropCrate}
         onToggleLamp={onToggleLamp}
+        onToggleBuildMode={onToggleBuildMode}
         onToggleInspector={onToggleInspector}
         onEmergencyRescue={onEmergencyRescue}
+      />
+      <BuildBar
+        onSelectModule={onSelectModuleKind}
+        onRotate={onRotateBuild}
+        onPlace={onPlaceBuild}
+        onDismantle={onDismantleBuild}
+        onClose={onToggleBuildMode}
       />
       <InventoryPanel onUseConsumable={onUseConsumable} onCraftRecipe={onCraftRecipe} />
       <SettingsPanel

@@ -27,6 +27,8 @@ export interface SuitStepContext {
   isMining: boolean;
   /** Whether the astronaut is sprinting. */
   isSprinting: boolean;
+  /** True when inside the supply radius of a powered & oxygenated Habitat or Airlock. */
+  inBaseSupply?: boolean;
 }
 
 export const LANDER_SUPPLY_RADIUS = 5.4;
@@ -66,7 +68,7 @@ export function computeLunarAmbientTemp(craterDelta: number): number {
  */
 export function stepSuitSimulation(prev: SuitVitals, ctx: SuitStepContext): SuitVitals {
   const dt = clamp(ctx.dtSec, 0, 0.25);
-  const inSupplyZone = ctx.distanceToLander <= LANDER_SUPPLY_RADIUS;
+  const inSupplyZone = ctx.distanceToLander <= LANDER_SUPPLY_RADIUS || Boolean(ctx.inBaseSupply);
   const ambientTempC = computeLunarAmbientTemp(ctx.craterDelta);
 
   if (prev.incapacitated) {

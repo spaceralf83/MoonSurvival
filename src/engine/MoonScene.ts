@@ -26,10 +26,10 @@ import { InputManager } from '../input/InputManager';
 import { LunarPlayerController, type PlayerTelemetry } from '../player/LunarPlayerController';
 import {
   addItem,
+  ALL_RECIPES,
   applyRecipe,
   consumeItem,
   createDefaultInventory,
-  FIELD_RECIPES,
   ITEM_CATALOG,
   type FieldRecipe,
   type InventoryMap,
@@ -48,6 +48,21 @@ import {
   ResourceNodeManager,
   type TargetedResourceNode,
 } from '../world/ResourceNodeManager';
+import {
+  canAffordModule,
+  deductModuleCost,
+  MODULE_CATALOG,
+  MODULE_ORDER,
+  refundModuleCost,
+  type ModuleKind,
+} from '../building/baseCatalog';
+import {
+  createEmptyBaseSimState,
+  stepBaseSimulation,
+  type BaseSimulationState,
+} from '../building/baseSimulation';
+import type { PlacementCandidate } from '../building/snapping';
+import { BaseBuildingManager } from '../building/BaseBuildingManager';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -134,6 +149,12 @@ function createLunarSky(scene: Scene): TransformNode {
   return skyRoot;
 }
 
+export interface TargetedBaseModuleInfo {
+  id: string;
+  kind: ModuleKind;
+  name: string;
+}
+
 export interface MoonSceneStats {
   fps: number;
   drawCalls: number;
@@ -146,6 +167,11 @@ export interface MoonSceneStats {
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
   isMining: boolean;
+  base: BaseSimulationState;
+  buildMode: boolean;
+  selectedModuleKind: ModuleKind;
+  buildPreview: PlacementCandidate | null;
+  targetedModule: TargetedBaseModuleInfo | null;
 }
 
 export interface MoonSceneCallbacks {
@@ -162,6 +188,11 @@ export interface MoonSceneController {
   setLookSensitivity: (sensitivity: number) => void;
   dropSupplyCrate: () => void;
   toggleHelmetLamp: () => void;
+  setBuildMode: (active: boolean) => void;
+  selectModuleKind: (kind: ModuleKind) => void;
+  rotateBuildGhost: () => void;
+  placeCurrentGhost: () => boolean;
+  dismantleTargetedModule: () => boolean;
   useConsumable: (item: 'o2_canister' | 'battery_cell') => boolean;
   craftRecipe: (recipeId: FieldRecipe['id']) => boolean;
   emergencyRescue: () => void;
@@ -175,11 +206,12 @@ export interface MoonSceneController {
 }
 
 /**
- * Phase 2 Lunar Survival & Sandbox Scene:
+ * Phase 3 Lunar Survival & Modular Base-Building Scene:
  * - Procedural Web Worker heightmap terrain + multi-scale craters + basalt rocks
  * - Deterministic resource veins (Regolith, Crater Ice, Ilmenite Ore) + 3D EVA Mining Laser
- * - EVA suit survival simulation (O2, Power, lunar ambient/suit temperature, health, Lander supply zone)
- * - Inventory + field crafting + IndexedDB / .moonsave persistence snapshots
+ * - Modular base building with magnetic socket snapping, ghost preview, Havok colliders & conduit links
+ * - Local power/battery/O2 base network simulation + Base Crafting Station recipes
+ * - EVA suit survival simulation + Schema v2 IndexedDB / .moonsave persistence
  */
 export async function createMoonScene(
   engine: AbstractEngine,
@@ -224,11 +256,10 @@ export async function createMoonScene(
   const player = new LunarPlayerController(scene, -5.8, -5.8, worldSeed);
   scene.activeCamera = player.camera;
 
-  // 5. Shadow generator management
+  // 5. Shadow generator & landing pad landmark
   const dynamicBodies: Array<{ mesh: Mesh; aggregate: PhysicsAggregate }> = [];
   let shadowGen: ShadowGenerator | CascadedShadowGenerator | null = null;
 
-  // Central landing beacon pad at (0, 0) – doubles as starter EVA O2 & Power supply pod
   const padGroundY = sampleLunarHeight(0, 0, worldSeed);
   const pad = MeshBuilder.CreateCylinder('landingPad', { diameter: 5.8, height: 0.24, tessellation: 8 }, scene);
   pad.position.set(0, padGroundY + 0.12, 0);
@@ -293,18 +324,36 @@ export async function createMoonScene(
 
   rebuildShadows(initialQuality);
 
-  // 6. Web Worker terrain chunk streaming + deterministic lunar resource nodes
+  // 6. Terrain chunks, resource veins & modular base building manager
   const terrain = new TerrainChunkManager(scene, initialQuality, shadowGen, worldSeed);
   terrain.ensureSpawnChunkReady();
 
   const resources = new ResourceNodeManager(scene, worldSeed, initialSave?.depletedNodeIds ?? []);
+  const building = new BaseBuildingManager(scene, shadowGen, worldSeed);
 
-  // 7. Survival state & inventory (restored from IndexedDB save if present)
+  // 7. Survival, Inventory, Build Mode & Base Network simulation state
   let suit: SuitVitals = createInitialSuitVitals();
   let inventory: InventoryMap = createDefaultInventory();
   let playTimeSec = 0;
   let targetNode: TargetedResourceNode | null = null;
   let isMiningNow = false;
+
+  let buildMode = false;
+  let selectedModuleKind: ModuleKind = 'solar_panel';
+  let manualRotationY = 0;
+  let buildPreview: PlacementCandidate | null = null;
+  let targetedModule: TargetedBaseModuleInfo | null = null;
+  let baseSim: BaseSimulationState = createEmptyBaseSimState();
+  let baseStoredEnergy = 0;
+  let lastLinkHash = '';
+
+  const syncBaseConduits = (force = false) => {
+    const hash = `${baseSim.links.length}:${baseSim.anyPowered ? 1 : 0}:${baseSim.totalModules}`;
+    if (force || hash !== lastLinkHash) {
+      lastLinkHash = hash;
+      building.syncConduitLinks(baseSim.links, baseSim.anyPowered);
+    }
+  };
 
   const applySaveSnapshot = (save: MoonSaveData) => {
     player.restoreState(save.player);
@@ -318,9 +367,20 @@ export async function createMoonScene(
     };
     inventory = { ...save.inventory };
     playTimeSec = save.playTimeSec;
+    baseStoredEnergy = save.baseStoredEnergy ?? 0;
+
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds(save.depletedNodeIds, p.x, p.z);
+    building.restoreModules(save.placedModules ?? []);
+    baseSim = stepBaseSimulation({
+      prevStoredEnergy: baseStoredEnergy,
+      modules: building.getRecords(),
+      playerX: p.x,
+      playerZ: p.z,
+      dtSec: 0,
+    });
+    syncBaseConduits(true);
   };
 
   if (initialSave) {
@@ -383,6 +443,91 @@ export async function createMoonScene(
     spawnCrateAt(dropX, Math.max(p.y + 4.2, groundY + 5.5), dropZ);
   };
 
+  // Build Mode actions
+  const setBuildMode = (active: boolean) => {
+    buildMode = active;
+    if (!active) {
+      building.hideGhost();
+      buildPreview = null;
+      targetedModule = null;
+    }
+  };
+
+  const selectModuleKind = (kind: ModuleKind) => {
+    selectedModuleKind = kind;
+    if (!buildMode) {
+      buildMode = true;
+    }
+  };
+
+  const rotateBuildGhost = () => {
+    manualRotationY = (manualRotationY + Math.PI / 4) % (Math.PI * 2);
+  };
+
+  const placeCurrentGhost = (): boolean => {
+    if (!buildMode || !buildPreview) return false;
+    if (!buildPreview.valid) {
+      callbacks.onNotice?.(buildPreview.reason ?? 'Hier nicht platzierbar.');
+      return false;
+    }
+
+    const nextInv = deductModuleCost(inventory, buildPreview.kind);
+    if (!nextInv) {
+      callbacks.onNotice?.('Ressourcen fehlen.');
+      return false;
+    }
+
+    inventory = nextInv;
+    const placed = building.placeModule({
+      kind: buildPreview.kind,
+      x: buildPreview.x,
+      y: buildPreview.y,
+      z: buildPreview.z,
+      rotationY: buildPreview.rotationY,
+    });
+
+    const p = player.getPosition();
+    baseSim = stepBaseSimulation({
+      prevStoredEnergy: baseStoredEnergy,
+      modules: building.getRecords(),
+      playerX: p.x,
+      playerZ: p.z,
+      dtSec: 0,
+    });
+    baseStoredEnergy = baseSim.storedEnergy;
+    syncBaseConduits(true);
+
+    const def = MODULE_CATALOG[placed.kind];
+    callbacks.onNotice?.(
+      buildPreview.snappedToModuleId
+        ? `${def.name} magnetisch angedockt!`
+        : `${def.name} errichtet.`,
+    );
+    return true;
+  };
+
+  const dismantleTargetedModule = (): boolean => {
+    if (!buildMode || !targetedModule) return false;
+    const removed = building.removeModule(targetedModule.id);
+    if (!removed) return false;
+
+    inventory = refundModuleCost(inventory, removed.kind);
+    const p = player.getPosition();
+    baseSim = stepBaseSimulation({
+      prevStoredEnergy: baseStoredEnergy,
+      modules: building.getRecords(),
+      playerX: p.x,
+      playerZ: p.z,
+      dtSec: 0,
+    });
+    baseStoredEnergy = baseSim.storedEnergy;
+    syncBaseConduits(true);
+
+    callbacks.onNotice?.(`${MODULE_CATALOG[removed.kind].name} zurückgebaut (100 % erstattet).`);
+    targetedModule = null;
+    return true;
+  };
+
   const useConsumable = (item: 'o2_canister' | 'battery_cell'): boolean => {
     const nextInv = consumeItem(inventory, item, 1);
     if (!nextInv) return false;
@@ -398,8 +543,12 @@ export async function createMoonScene(
   };
 
   const craftRecipe = (recipeId: FieldRecipe['id']): boolean => {
-    const recipe = FIELD_RECIPES.find((r) => r.id === recipeId);
+    const recipe = ALL_RECIPES.find((r) => r.id === recipeId);
     if (!recipe) return false;
+    if (recipe.requiresCraftingStation && !baseSim.nearCraftingStation) {
+      callbacks.onNotice?.('Benötigt eine mit Strom versorgte Crafting-Station in der Nähe.');
+      return false;
+    }
     const nextInv = applyRecipe(inventory, recipe);
     if (!nextInv) return false;
     inventory = nextInv;
@@ -422,6 +571,12 @@ export async function createMoonScene(
     suit = createInitialSuitVitals();
     inventory = createDefaultInventory();
     playTimeSec = 0;
+    baseStoredEnergy = 0;
+    setBuildMode(false);
+    building.restoreModules([]);
+    baseSim = createEmptyBaseSimState();
+    syncBaseConduits(true);
+
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds([], p.x, p.z);
@@ -444,11 +599,14 @@ export async function createMoonScene(
     },
     inventory: { ...inventory },
     depletedNodeIds: resources.getDepletedNodeIds(),
+    placedModules: building.getRecords(),
+    baseStoredEnergy: Math.round(baseStoredEnergy * 100) / 100,
   });
 
   const applyQuality = (quality: QualityLevel) => {
     rebuildShadows(quality);
     terrain.applyQuality(quality, shadowGen);
+    building.setShadowGenerator(shadowGen);
   };
 
   let inspectorVisible = false;
@@ -465,7 +623,7 @@ export async function createMoonScene(
     return inspectorVisible;
   };
 
-  // Frame loop: Input -> EVA Controller -> Terrain/Resources -> Mining Laser -> Suit Survival -> Render
+  // Frame loop
   let lastFrameTime = performance.now();
   const rayForward = new Vector3();
   const rayRight = new Vector3();
@@ -481,6 +639,16 @@ export async function createMoonScene(
     if (frameInput.toggleInventoryJustPressed) {
       callbacks.onInventoryToggle?.();
     }
+    if (frameInput.toggleBuildJustPressed && !suit.incapacitated) {
+      setBuildMode(!buildMode);
+    }
+    if (frameInput.selectBuildSlot !== null && !suit.incapacitated) {
+      const kind = MODULE_ORDER[frameInput.selectBuildSlot];
+      if (kind) selectModuleKind(kind);
+    }
+    if (buildMode && frameInput.rotateBuildJustPressed) {
+      rotateBuildGhost();
+    }
 
     if (!suit.incapacitated) {
       playTimeSec += dtSec;
@@ -491,30 +659,76 @@ export async function createMoonScene(
     terrain.update(p.x, p.z);
     resources.updateStreaming(p.x, p.z);
 
-    // Targeting & 3D EVA Mining Laser (requires minimal suit battery power)
     player.camera.getDirectionToRef(Vector3.Forward(), rayForward);
     player.camera.getDirectionToRef(Vector3.Right(), rayRight);
-    targetNode = suit.incapacitated
-      ? null
-      : resources.findTargetedNode(player.camera.position, rayForward);
 
-    const canFireLaser = !suit.incapacitated && frameInput.mineHeld && targetNode !== null && suit.power > 0.5;
-    isMiningNow = canFireLaser;
+    // Build Mode ghost & placement vs Mining Mode resource laser
+    if (buildMode && !suit.incapacitated) {
+      targetNode = null;
+      isMiningNow = false;
+      resources.updateMining(false, null, beamOrigin, dtSec);
 
-    // Offset laser origin slightly to lower-right of EVA visor (handheld cutter feel)
-    beamOrigin
-      .copyFrom(player.camera.position)
-      .addInPlaceFromFloats(rayRight.x * 0.34, rayRight.y * 0.34 - 0.24, rayRight.z * 0.34)
-      .addInPlaceFromFloats(rayForward.x * 0.45, rayForward.y * 0.45, rayForward.z * 0.45);
+      buildPreview = building.updateGhost({
+        active: true,
+        kind: selectedModuleKind,
+        cameraPos: player.camera.position,
+        cameraForward: rayForward,
+        playerX: p.x,
+        playerZ: p.z,
+        manualRotationY,
+        canAfford: canAffordModule(inventory, selectedModuleKind),
+      });
 
-    const harvest = resources.updateMining(canFireLaser, targetNode, beamOrigin, dtSec);
-    if (harvest) {
-      inventory = addItem(inventory, harvest.kind, harvest.amount);
-      const itemDef = ITEM_CATALOG[harvest.kind];
-      callbacks.onNotice?.(`+${harvest.amount} ${itemDef.name} abgebaut`);
+      const aimedMod = building.findTargetedModule(player.camera.position, rayForward);
+      targetedModule = aimedMod
+        ? { id: aimedMod.id, kind: aimedMod.kind, name: MODULE_CATALOG[aimedMod.kind].name }
+        : null;
+
+      if (frameInput.primaryClickJustPressed) {
+        placeCurrentGhost();
+      }
+      if (frameInput.dismantleJustPressed) {
+        dismantleTargetedModule();
+      }
+    } else {
+      building.hideGhost();
+      buildPreview = null;
+      targetedModule = null;
+
+      targetNode = suit.incapacitated
+        ? null
+        : resources.findTargetedNode(player.camera.position, rayForward);
+
+      const canFireLaser =
+        !suit.incapacitated && frameInput.mineHeld && targetNode !== null && suit.power > 0.5;
+      isMiningNow = canFireLaser;
+
+      beamOrigin
+        .copyFrom(player.camera.position)
+        .addInPlaceFromFloats(rayRight.x * 0.34, rayRight.y * 0.34 - 0.24, rayRight.z * 0.34)
+        .addInPlaceFromFloats(rayForward.x * 0.45, rayForward.y * 0.45, rayForward.z * 0.45);
+
+      const harvest = resources.updateMining(canFireLaser, targetNode, beamOrigin, dtSec);
+      if (harvest) {
+        inventory = addItem(inventory, harvest.kind, harvest.amount);
+        const itemDef = ITEM_CATALOG[harvest.kind];
+        callbacks.onNotice?.(`+${harvest.amount} ${itemDef.name} abgebaut`);
+      }
     }
 
-    // Step EVA Suit Survival Simulation (O2, Power, Temperature, Health)
+    // Step Local Base Power & Oxygen Network Simulation
+    baseSim = stepBaseSimulation({
+      prevStoredEnergy: baseStoredEnergy,
+      modules: building.getRecords(),
+      playerX: p.x,
+      playerZ: p.z,
+      dtSec,
+      sunlightFactor: 1.0,
+    });
+    baseStoredEnergy = baseSim.storedEnergy;
+    syncBaseConduits(false);
+
+    // Step EVA Suit Survival Simulation (incorporating powered base life-support zones!)
     const surface = sampleLunarSurface(p.x, p.z, worldSeed);
     const distToLander = Math.hypot(p.x, p.z);
     const playerStats = player.getTelemetry();
@@ -525,15 +739,15 @@ export async function createMoonScene(
       craterDelta: surface.craterDelta,
       lampOn: playerStats.lampOn,
       isMining: isMiningNow,
-      isSprinting: frameInput.sprint && (Math.abs(frameInput.moveX) > 0.1 || Math.abs(frameInput.moveZ) > 0.1),
+      isSprinting:
+        frameInput.sprint && (Math.abs(frameInput.moveX) > 0.1 || Math.abs(frameInput.moveZ) > 0.1),
+      inBaseSupply: baseSim.playerInBaseSupply,
     });
 
-    // Automatically shut off helmet lamp if suit battery hits 0%
     if (suit.power <= 0.1 && playerStats.lampOn) {
       player.setLampEnabled(false);
     }
 
-    // Keep infinite skybox & directional sun shadow frustum centered on player
     skyRoot.position.set(p.x, p.y, p.z);
     sunLight.position.set(
       p.x - sunDirection.x * 48,
@@ -552,6 +766,11 @@ export async function createMoonScene(
     setLookSensitivity: (sensitivity) => input.setSensitivity(sensitivity),
     dropSupplyCrate,
     toggleHelmetLamp: () => input.triggerLampToggle(),
+    setBuildMode,
+    selectModuleKind,
+    rotateBuildGhost,
+    placeCurrentGhost,
+    dismantleTargetedModule,
     useConsumable,
     craftRecipe,
     emergencyRescue,
@@ -574,11 +793,17 @@ export async function createMoonScene(
         inventory,
         targetNode,
         isMining: isMiningNow,
+        base: baseSim,
+        buildMode,
+        selectedModuleKind,
+        buildPreview,
+        targetedModule,
       };
     },
     dispose: () => {
       input.dispose();
       player.dispose();
+      building.dispose();
       resources.dispose();
       terrain.dispose();
       for (const item of dynamicBodies) {

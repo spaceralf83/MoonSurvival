@@ -55,7 +55,6 @@ export class TerrainChunkManager {
   private readonly scene: Scene;
   private readonly seed: number;
   private readonly materials: LunarMaterialSet;
-  private readonly rockBaseMesh: Mesh;
   private readonly chunks = new Map<string, ActiveChunk>();
   private readonly pendingKeys = new Map<string, { lod: ChunkLod; requestId: number }>();
 
@@ -78,12 +77,6 @@ export class TerrainChunkManager {
     this.shadowGenerator = shadowGenerator;
     this.seed = seed;
     this.materials = createLunarMaterials(scene);
-
-    // Hidden prototype geometry cloned per chunk for GPU ThinInstances basalt rocks
-    this.rockBaseMesh = MeshBuilder.CreatePolyhedron('lunarRockTemplate', { type: 1, size: 0.42 }, scene);
-    this.rockBaseMesh.material = this.materials.rockMaterial;
-    this.rockBaseMesh.isVisible = false;
-    this.rockBaseMesh.isPickable = false;
 
     this.initWorker();
   }
@@ -262,18 +255,20 @@ export class TerrainChunkManager {
 
     let rockMesh: Mesh | null = null;
     if (payload.rockCount > 0) {
-      rockMesh = this.rockBaseMesh.clone(`lunarRocks_${key}`, null, true);
-      if (rockMesh) {
-        rockMesh.isVisible = true;
-        rockMesh.isPickable = false;
-        rockMesh.position.set(payload.cx * CHUNK_SIZE, 0, payload.cz * CHUNK_SIZE);
-        rockMesh.receiveShadows = true;
-        rockMesh.thinInstanceSetBuffer('matrix', payload.rockMatrices, 16, true);
-        rockMesh.freezeWorldMatrix();
+      rockMesh = MeshBuilder.CreatePolyhedron(
+        `lunarRocks_${key}`,
+        { type: 1, size: 0.42 },
+        this.scene,
+      );
+      rockMesh.material = this.materials.rockMaterial;
+      rockMesh.isPickable = false;
+      rockMesh.position.set(payload.cx * CHUNK_SIZE, 0, payload.cz * CHUNK_SIZE);
+      rockMesh.receiveShadows = true;
+      rockMesh.thinInstanceSetBuffer('matrix', payload.rockMatrices, 16, true);
+      rockMesh.freezeWorldMatrix();
 
-        if (this.shadowGenerator && QUALITY_PRESETS[this.quality].castRockShadows) {
-          this.shadowGenerator.addShadowCaster(rockMesh, false);
-        }
+      if (this.shadowGenerator && QUALITY_PRESETS[this.quality].castRockShadows) {
+        this.shadowGenerator.addShadowCaster(rockMesh, false);
       }
     }
 
@@ -352,7 +347,6 @@ export class TerrainChunkManager {
       this.disposeChunk(chunk);
     }
     this.chunks.clear();
-    this.rockBaseMesh.dispose();
     this.materials.dispose();
   }
 }

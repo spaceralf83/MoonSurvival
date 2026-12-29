@@ -1,5 +1,6 @@
 import { useEffect } from 'preact/hooks';
 import {
+  BASE_RECIPES,
   canCraftRecipe,
   FIELD_RECIPES,
   ITEM_CATALOG,
@@ -19,6 +20,7 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
   const setInventoryOpen = useStore((s) => s.setInventoryOpen);
   const inventory = useStore((s) => s.inventory);
   const suit = useStore((s) => s.suit);
+  const nearCraftingStation = useStore((s) => s.base.nearCraftingStation);
 
   useEffect(() => {
     if (!inventoryOpen) return;
@@ -32,6 +34,44 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
   }, [inventoryOpen, setInventoryOpen]);
 
   if (!inventoryOpen) return null;
+
+  const renderRecipeRow = (recipe: FieldRecipe, locked: boolean) => {
+    const craftable = !locked && canCraftRecipe(inventory, recipe);
+    const costSummary = Object.entries(recipe.inputs)
+      .map(([itemId, qty]) => `${qty}× ${ITEM_CATALOG[itemId as ItemId].shortLabel}`)
+      .join(' + ');
+
+    return (
+      <div
+        key={recipe.id}
+        class={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border p-3 ${
+          locked
+            ? 'border-slate-800/70 bg-slate-900/40 opacity-70'
+            : 'border-slate-800 bg-slate-900/75'
+        }`}
+      >
+        <div>
+          <div class="text-xs font-semibold text-slate-100">{recipe.label}</div>
+          <div class="text-[11px] text-slate-400">{recipe.description}</div>
+          <div class="mt-1 text-[11px] font-mono text-sky-300">
+            {costSummary} → +{recipe.output.count} {ITEM_CATALOG[recipe.output.item].name}
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={!craftable}
+          onClick={() => onCraftRecipe(recipe.id)}
+          class={`min-h-[36px] shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            craftable
+              ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer'
+              : 'border border-slate-700 bg-slate-900 text-slate-500 cursor-not-allowed'
+          }`}
+        >
+          {locked ? 'Werkbank fehlt' : 'Herstellen'}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -50,7 +90,7 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
-              EVA-Inventar & Feldsynthese
+              EVA-Inventar & Basis-Werkbank
             </h2>
             <p class="text-xs text-slate-400">
               O₂ {Math.round(suit.oxygen)}% · Energie {Math.round(suit.power)}% · Anzug {suit.suitTempC.toFixed(1)} °C
@@ -120,42 +160,31 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
         {/* Field Crafting / Synthesis */}
         <div class="mt-5">
           <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Anzug-Feldsynthese
+            Anzug-Feldsynthese (überall verfügbar)
           </div>
           <div class="space-y-2">
-            {FIELD_RECIPES.map((recipe) => {
-              const craftable = canCraftRecipe(inventory, recipe);
-              const costSummary = Object.entries(recipe.inputs)
-                .map(([itemId, qty]) => `${qty}× ${ITEM_CATALOG[itemId as ItemId].shortLabel}`)
-                .join(' + ');
+            {FIELD_RECIPES.map((recipe) => renderRecipeRow(recipe, false))}
+          </div>
+        </div>
 
-              return (
-                <div
-                  key={recipe.id}
-                  class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/75 p-3"
-                >
-                  <div>
-                    <div class="text-xs font-semibold text-slate-100">{recipe.label}</div>
-                    <div class="text-[11px] text-slate-400">{recipe.description}</div>
-                    <div class="mt-1 text-[11px] font-mono text-sky-300">
-                      {costSummary} → +{recipe.output.count} {ITEM_CATALOG[recipe.output.item].name}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!craftable}
-                    onClick={() => onCraftRecipe(recipe.id)}
-                    class={`min-h-[36px] shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                      craftable
-                        ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer'
-                        : 'border border-slate-700 bg-slate-900 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    Herstellen
-                  </button>
-                </div>
-              );
-            })}
+        {/* Base Crafting Station Recipes */}
+        <div class="mt-5">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">
+              Basis-Crafting-Station
+            </span>
+            <span
+              class={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                nearCraftingStation
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+              }`}
+            >
+              {nearCraftingStation ? '● Station aktiv' : 'Benötigt bestromte Werkbank'}
+            </span>
+          </div>
+          <div class="space-y-2">
+            {BASE_RECIPES.map((recipe) => renderRecipeRow(recipe, !nearCraftingStation))}
           </div>
         </div>
       </div>

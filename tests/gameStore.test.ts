@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createGameStore } from '../src/state/gameStore';
 import { LUNAR_GRAVITY } from '../src/engine/createPhysics';
+import { createEmptyBaseSimState } from '../src/building/baseSimulation';
 import { createDefaultInventory } from '../src/survival/inventory';
 import { createInitialSuitVitals } from '../src/survival/suitSimulation';
 
@@ -37,10 +38,17 @@ describe('gameStore', () => {
       inventory: { ...createDefaultInventory(), ice: 4, ore: 2 },
       targetNode: null,
       isMining: false,
+      base: { ...createEmptyBaseSimState(), totalModules: 2, anyPowered: true },
+      buildMode: true,
+      selectedModuleKind: 'habitat',
+      buildPreview: null,
+      targetedModule: null,
     });
     expect(store.getState().fps).toBe(60);
     expect(store.getState().suit.oxygen).toBe(82);
     expect(store.getState().inventory.ice).toBe(4);
+    expect(store.getState().base.totalModules).toBe(2);
+    expect(store.getState().buildMode).toBe(true);
 
     // Opening inventory closes settings and vice versa
     store.getState().setSettingsOpen(true);

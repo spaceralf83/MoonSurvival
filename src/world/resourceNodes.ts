@@ -15,18 +15,36 @@ export interface ResourceNodeSpec {
   maxHp: number;
 }
 
-const STARTER_NODES: ReadonlyArray<{ id: string; kind: ResourceKind; x: number; z: number; yieldAmount: number }> = [
-  { id: 'starter:regolith:0', kind: 'regolith', x: 5.8, z: 3.4, yieldAmount: 3 },
-  { id: 'starter:ore:1', kind: 'ore', x: -3.2, z: 6.4, yieldAmount: 3 },
-  { id: 'starter:ice:2', kind: 'ice', x: 4.4, z: -5.2, yieldAmount: 3 },
+/**
+ * Only two modest geological starter outcrops outside the Starship blast apron
+ * (Regolith + Ilmenite Ore). Water Ice is NEVER placed in sunlit open plains —
+ * the Optimus robot must explore genuine sheltered/shadowed craters to drill Ice!
+ */
+const STARTER_NODES: ReadonlyArray<{
+  id: string;
+  kind: ResourceKind;
+  x: number;
+  z: number;
+  yieldAmount: number;
+}> = [
+  { id: 'starter:regolith:0', kind: 'regolith', x: 13.4, z: 6.2, yieldAmount: 4 },
+  { id: 'starter:ore:1', kind: 'ore', x: -12.6, z: 10.8, yieldAmount: 4 },
 ];
 
+/** Deep crater depression threshold below which permanently shadowed Water Ice can exist. */
+export const ICE_CRATER_THRESHOLD = -1.25;
+
+/** Minimum horizontal spacing (m) between resource nodes to keep distribution realistic & sparse. */
+const MIN_NODE_SPACING_M = 20.0;
+
+/** Maximum deterministic nodes spawned per 64x64 m chunk (sparse lunar geology). */
+const MAX_NODES_PER_CHUNK = 2;
+
 /**
- * Generates deterministic lunar resource nodes for chunk (cx, cz).
- * Geology rules:
- * - Cold crater floors (craterDelta < -0.45) yield Water Ice clusters
- * - Crater rims & rocky highlands yield Ilmenite Titanium Ore
- * - Open plains & ejecta slopes yield rich Regolith veins
+ * Generates sparse, geologically realistic lunar resource veins for chunk (cx, cz):
+ * - Water Ice: EXCLUSIVELY inside deep, sheltered/shadowed craters (craterDelta <= -1.25)
+ * - Ilmenite Titanium Ore: dark basaltic maria (highlandFactor < 0.44) & raised crater ejecta rims (craterDelta >= 0.22)
+ * - Silicate Regolith: sparse anorthosite highland slopes & crater flanks
  */
 export function generateChunkResourceNodes(
   cx: number,
@@ -35,7 +53,7 @@ export function generateChunkResourceNodes(
 ): ResourceNodeSpec[] {
   const nodes: ResourceNodeSpec[] = [];
 
-  // Guarantee 3 reachable starter veins right near the landing pad in chunk (0, 0) / (-1, 0) / (0, -1)
+  // Two reachable starter outcrops (Regolith + Ore) outside the Starship blast apron
   for (const starter of STARTER_NODES) {
     const scx = Math.floor(starter.x / CHUNK_SIZE);
     const scz = Math.floor(starter.z / CHUNK_SIZE);
@@ -50,40 +68,69 @@ export function generateChunkResourceNodes(
         scale: 1.05,
         rotationY: 0.7,
         yieldAmount: starter.yieldAmount,
-        maxHp: 100,
+        maxHp: starter.kind === 'ore' ? 115 : 95,
       });
     }
   }
 
   const chunkSeed = (seed + Math.imul(cx, 2654435761)) ^ Math.imul(cz, 2246822519);
-  const count = 4 + Math.floor(hash2D(cx, cz, chunkSeed + 5) * 4); // 4..7 nodes per chunk
   const originX = cx * CHUNK_SIZE;
   const originZ = cz * CHUNK_SIZE;
 
-  for (let i = 0; i < count; i++) {
-    const lx = 4 + hash2D(i, 11, chunkSeed) * (CHUNK_SIZE - 8);
-    const lz = 4 + hash2D(i, 23, chunkSeed) * (CHUNK_SIZE - 8);
+  // Probe deterministic candidate sites and only accept genuine geological matches
+  const candidateProbes = 7;
+  let chunkAccepted = 0;
+
+  for (let i = 0; i < candidateProbes && chunkAccepted < MAX_NODES_PER_CHUNK; i++) {
+    const lx = 5 + hash2D(i, 11, chunkSeed) * (CHUNK_SIZE - 10);
+    const lz = 5 + hash2D(i, 23, chunkSeed) * (CHUNK_SIZE - 10);
     const x = originX + lx;
     const z = originZ + lz;
 
-    // Keep landing pad immediate area clear
-    if (Math.hypot(x, z) < 8.5) continue;
+    // Keep Starship landing zone & immediate apron clear
+    if (Math.hypot(x, z) < 14.5) continue;
+
+    // Enforce sparse minimum spacing between deposits
+    let tooClose = false;
+    for (const existing of nodes) {
+      if (Math.hypot(x - existing.x, z - existing.z) < MIN_NODE_SPACING_M) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
 
     const surface = sampleLunarSurface(x, z, seed);
-    let kind: ResourceKind;
+    const roll = hash2D(i, 41, chunkSeed);
+    let kind: ResourceKind | null = null;
 
-    if (surface.craterDelta < -0.45) {
-      kind = 'ice';
-    } else if (surface.craterDelta > 0.16 || surface.highlandFactor > 0.56) {
-      kind = hash2D(i, 37, chunkSeed) < 0.72 ? 'ore' : 'regolith';
-    } else {
-      const roll = hash2D(i, 41, chunkSeed);
-      kind = roll < 0.58 ? 'regolith' : roll < 0.84 ? 'ore' : 'ice';
+    if (surface.craterDelta <= ICE_CRATER_THRESHOLD) {
+      // Sheltered cold crater bowl -> Water Ice cold trap!
+      if (roll < 0.72) {
+        kind = 'ice';
+      }
+    } else if (surface.craterDelta >= 0.22) {
+      // Raised impact crater ejecta rim -> excavated subsurface Ilmenite Ore
+      if (roll < 0.44) {
+        kind = 'ore';
+      }
+    } else if (surface.highlandFactor < 0.44 && surface.craterDelta > -0.45) {
+      // Dark basaltic mare plains -> sparse titanium-bearing Ilmenite Ore
+      if (roll < 0.26) {
+        kind = 'ore';
+      }
+    } else if (surface.highlandFactor >= 0.44 && surface.craterDelta > -0.7) {
+      // Anorthosite highlands & gentle slopes -> sparse Silicate Regolith
+      if (roll < 0.34) {
+        kind = 'regolith';
+      }
     }
 
-    const scale = 0.78 + hash2D(i, 53, chunkSeed) * 0.55;
+    if (!kind) continue;
+
+    const scale = 0.82 + hash2D(i, 53, chunkSeed) * 0.5;
     const rotationY = hash2D(i, 67, chunkSeed) * Math.PI * 2;
-    const yieldAmount = 2 + Math.floor(hash2D(i, 79, chunkSeed) * 3); // 2..4 units
+    const yieldAmount = 3 + Math.floor(hash2D(i, 79, chunkSeed) * 3); // 3..5 units (rarer but richer)
 
     nodes.push({
       id: `${cx}:${cz}:${i}`,
@@ -94,8 +141,9 @@ export function generateChunkResourceNodes(
       scale,
       rotationY,
       yieldAmount,
-      maxHp: kind === 'ore' ? 120 : 95,
+      maxHp: kind === 'ore' ? 125 : kind === 'ice' ? 105 : 95,
     });
+    chunkAccepted += 1;
   }
 
   return nodes;

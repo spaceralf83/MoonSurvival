@@ -113,14 +113,14 @@ export class LunarAudioEngine {
       jetSrc.start();
       this.jetpackGain = jetGain;
 
-      // 3. EVA Mining Laser harmonic resonance
+      // 3. Mechanical rotary core drill motor + rock grinding rumble
       const mineOsc = ctx.createOscillator();
       mineOsc.type = 'sawtooth';
-      mineOsc.frequency.value = 148;
+      mineOsc.frequency.value = 68;
       const mineFilter = ctx.createBiquadFilter();
       mineFilter.type = 'bandpass';
-      mineFilter.frequency.value = 440;
-      mineFilter.Q.value = 2.0;
+      mineFilter.frequency.value = 210;
+      mineFilter.Q.value = 2.4;
       const mineGain = ctx.createGain();
       mineGain.gain.value = 0;
       mineOsc.connect(mineFilter);
@@ -276,11 +276,11 @@ export class LunarAudioEngine {
     // 3. EVA Jetpack thruster hiss
     this.jetpackGain?.gain.setTargetAtTime(frame.jetpackActive ? 0.14 : 0, now, 0.06);
 
-    // 4. Mining Laser hum
+    // 4. Mechanical rotary core drill rumble
     if (this.miningGain && this.miningOsc) {
-      this.miningGain.gain.setTargetAtTime(frame.isMining ? 0.08 : 0, now, 0.05);
+      this.miningGain.gain.setTargetAtTime(frame.isMining ? 0.11 : 0, now, 0.04);
       if (frame.isMining) {
-        this.miningOsc.frequency.setTargetAtTime(145 + Math.sin(now * 24) * 12, now, 0.03);
+        this.miningOsc.frequency.setTargetAtTime(64 + Math.sin(now * 46) * 18, now, 0.02);
       }
     }
 

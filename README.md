@@ -18,24 +18,24 @@ Einmal als Progressive Web App (PWA) installiert, startet und läuft das gesamte
 
 ## Features
 
-- **Prozedurale Mondlandschaft (Web Worker):** Deterministische Heightmap mit 3-stufigen Kratern, nahtlosen 64×64 m LOD-Chunks inkl. Skirts, prozeduralen Regolith-PBR-Texturen (Albedo + Tangent-Space-Normal-Map) und Basaltfelsen.
-- **1/6 g EVA-Bewegung & 4×4 Mond-Rover (Havok Physics V2):** Authentische Mondgravitation (`1.62 m/s²`), wiederaufladbares EVA-Jetpack, schaltbare Helmlampe sowie ein steuerbarer **4×4 Mond-Rover** mit gelenkten Vorderrädern, Neigungsanpassung an Kraterhänge, LED-Scheinwerfern, Solar-/Basis-Ladesystem und Verfolgerkamera.
-- **Überlebenssimulation & Tag/Nacht-Zyklus:** Dynamischer Mondtag-/Mondnacht-Zyklus mit wechselndem Sonnenstand, extremen Oberflächentemperaturen (`+95 °C` bei Sonne bis `-175 °C` in Kratern/Mondnacht), EVA-Sauerstoff-, Energie- und Hüllensimulation, Lander-Versorgungszone und Rover-Kabinen-Schutz.
-- **Ressourcenabbau & Crafting:** Deterministische Vorkommen (*Regolith*, *Krater-Eis*, *Ilmenit-Erz*), 3D-EVA-Abbaulaser, Inventar- & Feld-Synthese sowie effizientere Rezepte an der Basis-Werkbank.
-- **Modularer Basisbau & Energienetz:** 6 PBR-Module (*Habitat, Luftschleuse, Solar-Array, Batteriemodul, O₂-Generator, Crafting-Station*) mit magnetischem Port-Snapping, Vorschau-Geist, Havok-Kollidern, 3D-Versorgungsleitungen und lokalem Strom-/Akku-/O₂-Netzwerk gekoppelt an den Tag/Nacht-Zyklus.
-- **Prozedurales Offline-Audio (Web Audio API):** `0 KB` externe Audiodateien – akustischer Tiefpass-Übergang zwischen Mondvakuum (`~280 Hz`), Rover-Kabine (`~950 Hz`) und druckbeaufschlagtem Habitat (`~2400 Hz`), Regolith-Schritte, Jetpack-Schub, Abbaulaser, Rover-Elektromotor und Warn-Signale.
-- **Offline-Speicherstände & PWA:** Automatisches Speichern in **IndexedDB** (Schema v3, abwärtskompatibel zu v1/v2), komprimierter Export/Import als `.moonsave` (gzip via `fflate`), Workbox-Precaching ohne externe CDNs und adaptives DPR-Qualitäts-Preset (`Niedrig` / `Mittel` / `Hoch`).
+- **Gelandetes SpaceX Starship als Mondbasis:** Begehbare Landezone rund um ein gelandetes SpaceX Starship (Edelstahl-Rumpf, Hitzeschild, Ogive-Nase, Aerodynamik-Flaps, 6 Landebeine, Raptor-Triebwerke, Ladefeld & externer Stromverteiler zum Anschluss erster Stromleitungen).
+- **Tesla Optimus Roboter (POV) & Mechanischer Bohrer:** Du steuerst einen an den *Tesla Optimus* angelehnten humanoiden Roboter mit animierten First-Person-Roboterarmen und einem physischen, rotierenden Kernbohrer (kein Laserstrahl) inkl. Gesteins-/Eissplittern und Bohrgeräuschen.
+- **Energie-Fokus statt Sauerstoff:** Als Roboter benötigt Optimus keinen Sauerstoff zum Überleben – dafür wird **Energie** zentral: Je schneller und aktiver du dich bewegst, sprintest, springst oder bohrst, desto höher ist der Echtzeit-Stromverbrauch.
+- **Explizite Stromleitungen & 3-stufiges Tech-Baumenü:** 13 prozedurale PBR-Module in 3 Tech-Stufen (*Stufe 1: Roboter & Energie* mit Solar-Array, Akku-Speicher, Strommast & Ladestation · *Stufe 2: Industrie & Fabriken* mit Erz-Raffinerie, Komponenten-Fabrik & Eis-Treibstoffwerk · *Stufe 3: Menschliche Siedlung* mit Luftschleuse, Wohn-Habitat, geodätischer Kuppel, Hydroponik-Gewächshaus, O₂-Lebenserhaltung & Med-Labor). **Stromleitungen (Taste `C`)** müssen aktiv zwischen Solarpanels, Akkus, Masten, Fabriken und Habitaten gezogen werden.
+- **Sparsame, geologisch realistische Ressourcen:** Wassereis existiert ausschließlich in tiefen, abgeschotteten Schattenkratern, Ilmenit-Erz an Kraterrändern und in dunklen Basalt-Maria, Silikat-Regolith im Hochland.
+- **Realistische Erde (NASA Blue Marble) & Mondlandschaft:** Photorealistische Erd-Textur aus dem *NASA Earth Observatory Blue Marble Next Generation*-Datensatz (Public Domain via Wikimedia Commons, lokal für 100 % Offline-PWA gebündelt) mit Achsenneigung, Wolkenschicht und Atmosphären-Glühen sowie 64×64 m LOD-Kraterterrain und 4×4 Mond-Rover.
+- **Offline-Speicherstände & PWA:** Automatisches Speichern in **IndexedDB** (Schema v4 inkl. Stromleitungen, abwärtskompatibel zu v1–v3), `.moonsave`-Export/Import (gzip via `fflate`) und Workbox-Precaching ohne externe CDNs.
 
 ---
 
 ## Kurzanleitung (Erste Schritte auf dem Mond)
 
-1. **Orientieren & Vorräte sichern:** Du startest direkt neben dem beleuchteten **Landepad** (sichere Versorgungszone für `O₂`, Energie & Anzug-Temperatur) und deinem geparkten **4×4 Mond-Rover**.
-2. **Ressourcen abbauen:** Ziele auf leuchtende Vorkommen (*Regolith*, *Krater-Eis*, *Ilmenit-Erz*) und halte `Linksklick` / `E` (oder den Touch-Button **Abbau**), um sie mit dem EVA-Laser abzubauen.
-3. **Erste Mondbasis errichten:** Öffne den Baumodus mit `B` (oder HUD-Button **Bauen**), wähle mit `1`–`6` Module wie **Solar-Array**, **Batteriemodul**, **O₂-Generator** und **Habitat**, drehe sie mit `R` und platziere sie per Klick. Module docken magnetisch an Ports an und vernetzen sich automatisch über 3D-Versorgungsleitungen.
-4. **Mit dem Mond-Rover erkunden:** Gehe zum Rover und drücke `V` (oder den Button **Rover (V)**), um einzusteigen. Mit `WASD` fährst du bis zu `59 km/h` (`Shift`-Boost), schaltest mit `F` die LED-Scheinwerfer um und nutzt den Rover-Kabinen-Schutz für weite Krater-Expeditionen.
-5. **Mondnacht überstehen:** Sobald die Sonne untergeht, sinkt die Solarleistung auf `0 %` und die Außentemperatur fällt unter `-155 °C`. Batteriemodule halten deine Basis durch die Nacht – über **Einstellungen → Tag / Nacht wechseln** kannst du den Zyklus auch jederzeit direkt testen.
-6. **Spielstand sichern:** Dein Fortschritt wird alle 30 Sekunden automatisch lokal in IndexedDB gespeichert. Unter **Einstellungen** kannst du jederzeit manuell speichern oder ein kompaktes `.moonsave`-Backup exportieren und wieder importieren.
+1. **Orientieren am SpaceX Starship:** Dein Optimus-Roboter startet direkt vor dem gelandeten **SpaceX Starship** (Ladefeld für Energie & Chassis) und dem geparkten **4×4 Mond-Rover**.
+2. **Ressourcen mit dem Bohrer abbauen:** Gehe nah an Vorkommen heran (*Regolith*, *Ilmenit-Erz*, oder fahre in tiefe Schattenkrater für *Wassereis*) und halte `Linksklick` / `E`, um sie mit dem rotierenden Bohrer abzubauen. Achte auf deinen Energieverbrauch beim Sprinten!
+3. **Stufe 1 — Energie-Netz & Stromleitungen (`B` & `C`):** Baue zuerst **Solar-Array**, **Akku-Speicher**, **Strommasten** und eine **Ladestation**. Drücke **`C`** (oder den Button **⚡ Kabel**), um sichtbare Stromleitungen vom Starship-Verteiler bzw. Solar-Array zu Akkus und Verbrauchern zu ziehen.
+4. **Stufe 2 — Industrie & Fabriken:** Sobald ein verkabeltes Solar- + Akku-Netz läuft, schalten sich **Erz-Raffinerie**, **Komponenten-Fabrik** und **Eis- & Treibstoffwerk** frei, um *Titan-Legierungen* und *Elektronik-Module* herzustellen.
+5. **Stufe 3 — Menschliche Siedlung:** Mit einer bestromten Fabrik der Stufe 2 schaltest du **Wohn-Habitate**, **geodätische Kuppeln**, **Hydroponik-Gewächshäuser**, **O₂-Lebenserhaltung** und das **Med- & Forschungslabor** für menschliche Kolonisten frei.
+6. **Mondnacht & Rover-Expeditionen:** Steige mit `V` in den 4×4 Mond-Rover (lädt Optimus über den Bord-Strombus) und erkunde weit entfernte Schattenkrater auf der Suche nach Wassereis.
 
 ---
 
@@ -45,13 +45,14 @@ Einmal als Progressive Web App (PWA) installiert, startet und läuft das gesamte
 | --- | --- | --- | --- |
 | Bewegen / Fahren | `W A S D` / Pfeiltasten | Linker Stick | Linker virtueller Joystick |
 | Umsehen / Kamera | Maus (Klick für Pointer Lock) | Rechter Stick | Rechte Bildschirmhälfte wischen |
-| Sprint / Rover-Boost | `Shift` | `LB` / `L3` | Joystick ganz nach außen |
-| Sprung / Jetpack / Bremse | `Leertaste` | `A` | Button **Sprung / Bremse** |
-| Abbauen (Mining-Laser) | `Linksklick` oder `E` halten | `RT` / `X` | Button **Abbau** halten |
+| Sprint / Rover-Boost | `Shift` (höherer Energieverbrauch!) | `LB` / `L3` | Joystick ganz nach außen |
+| Sprung / Schubdüsen / Bremse | `Leertaste` | `A` | Button **Sprung / Bremse** |
+| Abbauen (Mechanischer Bohrer) | `Linksklick` oder `E` halten | `RT` / `X` | Button **Bohren** halten |
 | Mond-Rover ein-/aussteigen | `V` | `B` | Button **Rover / Aussteigen** |
-| Helmlampe / Scheinwerfer | `F` | `Y` | Button **Lampe / Licht** |
-| Basis-Baumodus & Module | `B`, `1`–`6`, `R` (Drehen), `X` (Abbau) | — | HUD-Button **Bauen** + BuildBar |
-| Inventar & Werkbank | `I` oder `Tab` | — | HUD-Button **Inventar** |
+| Visier-Lampe / Scheinwerfer | `F` | `Y` | Button **Lampe / Licht** |
+| Tech-Baumenü & Module | `B`, `1`–`6`, `R` (Drehen), `X` (Rückbau) | — | HUD-Button **Bauen** + BuildBar |
+| Stromleitungen ziehen / trennen | `C`, `Linksklick` (Start/Ziel), `X` (Lösen) | — | HUD-Button **⚡ Kabel** |
+| Frachtraum & Fabriken | `I` oder `Tab` | — | HUD-Button **Fracht** |
 
 ---
 

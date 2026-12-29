@@ -8,9 +8,13 @@ import type { PlayerTelemetry } from '../player/LunarPlayerController';
 import { createDefaultInventory, type InventoryMap } from '../survival/inventory';
 import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
 import type { TargetedResourceNode } from '../world/ResourceNodeManager';
-import type { ModuleKind } from '../building/baseCatalog';
-import { createEmptyBaseSimState, type BaseSimulationState } from '../building/baseSimulation';
-import type { PlacementCandidate } from '../building/snapping';
+import type { ModuleKind, TechTier } from '../building/baseCatalog';
+import {
+  createEmptyBaseSimState,
+  type BaseSimulationState,
+  type CableValidationResult,
+} from '../building/baseSimulation';
+import type { PlacementCandidate, TargetedPowerNode } from '../building/snapping';
 import {
   evaluateLunarCycle,
   INITIAL_LUNAR_CYCLE_PHASE,
@@ -36,11 +40,18 @@ export interface TelemetrySnapshot {
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
   isMining: boolean;
+  inColdCrater: boolean;
   base: BaseSimulationState;
   buildMode: boolean;
+  cableMode: boolean;
+  selectedBuildTier: TechTier;
   selectedModuleKind: ModuleKind;
   buildPreview: PlacementCandidate | null;
   targetedModule: TargetedBaseModuleInfo | null;
+  cableStartNodeId: string | null;
+  cableStartNodeName: string | null;
+  targetedPowerNode: TargetedPowerNode | null;
+  cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
   inRover: boolean;
@@ -63,16 +74,23 @@ export interface GameHudState {
   physicsChunks: number;
   player: PlayerTelemetry;
 
-  // Phase 2, 3 & 4 Survival, Mining, Base Building, Rover & Lunar Cycle state
+  // Optimus Robot Survival, Rotary Drill, Base Building, Power Cables, Rover & Lunar Cycle state
   suit: SuitVitals;
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
   isMining: boolean;
+  inColdCrater: boolean;
   base: BaseSimulationState;
   buildMode: boolean;
+  cableMode: boolean;
+  selectedBuildTier: TechTier;
   selectedModuleKind: ModuleKind;
   buildPreview: PlacementCandidate | null;
   targetedModule: TargetedBaseModuleInfo | null;
+  cableStartNodeId: string | null;
+  cableStartNodeName: string | null;
+  targetedPowerNode: TargetedPowerNode | null;
+  cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
   inRover: boolean;
@@ -224,11 +242,18 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     inventory: createDefaultInventory(),
     targetNode: null,
     isMining: false,
+    inColdCrater: false,
     base: createEmptyBaseSimState(),
     buildMode: false,
+    cableMode: false,
+    selectedBuildTier: 1,
     selectedModuleKind: 'solar_panel',
     buildPreview: null,
     targetedModule: null,
+    cableStartNodeId: null,
+    cableStartNodeName: null,
+    targetedPowerNode: null,
+    cableValidation: null,
     lunarCycle: evaluateLunarCycle(INITIAL_LUNAR_CYCLE_PHASE),
     rover: DEFAULT_ROVER_TELEMETRY,
     inRover: false,
@@ -272,11 +297,18 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         inventory: snapshot.inventory,
         targetNode: snapshot.targetNode,
         isMining: snapshot.isMining,
+        inColdCrater: snapshot.inColdCrater,
         base: snapshot.base,
         buildMode: snapshot.buildMode,
+        cableMode: snapshot.cableMode,
+        selectedBuildTier: snapshot.selectedBuildTier,
         selectedModuleKind: snapshot.selectedModuleKind,
         buildPreview: snapshot.buildPreview,
         targetedModule: snapshot.targetedModule,
+        cableStartNodeId: snapshot.cableStartNodeId,
+        cableStartNodeName: snapshot.cableStartNodeName,
+        targetedPowerNode: snapshot.targetedPowerNode,
+        cableValidation: snapshot.cableValidation,
         lunarCycle: snapshot.lunarCycle,
         rover: snapshot.rover,
         inRover: snapshot.inRover,

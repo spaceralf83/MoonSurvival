@@ -12,6 +12,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
 import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
 import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
@@ -23,7 +24,11 @@ import { enableLunarPhysics, LUNAR_GRAVITY } from './createPhysics';
 import { DEFAULT_WORLD_SEED, sampleLunarHeight, sampleLunarSurface } from '../terrain/lunarHeightmap';
 import { TerrainChunkManager } from '../terrain/TerrainChunkManager';
 import { InputManager } from '../input/InputManager';
-import { LunarPlayerController, type PlayerTelemetry } from '../player/LunarPlayerController';
+import {
+  DEFAULT_PLAYER_SPAWN,
+  LunarPlayerController,
+  type PlayerTelemetry,
+} from '../player/LunarPlayerController';
 import {
   addItem,
   ALL_RECIPES,
@@ -48,20 +53,25 @@ import {
   ResourceNodeManager,
   type TargetedResourceNode,
 } from '../world/ResourceNodeManager';
+import { ICE_CRATER_THRESHOLD } from '../world/resourceNodes';
 import {
   canAffordModule,
   deductModuleCost,
   MODULE_CATALOG,
-  MODULE_ORDER,
+  MODULES_BY_TIER,
   refundModuleCost,
+  TECH_TIERS,
   type ModuleKind,
+  type TechTier,
 } from '../building/baseCatalog';
 import {
   createEmptyBaseSimState,
   stepBaseSimulation,
+  validatePowerCableConnection,
   type BaseSimulationState,
+  type CableValidationResult,
 } from '../building/baseSimulation';
-import type { PlacementCandidate } from '../building/snapping';
+import type { PlacementCandidate, TargetedPowerNode } from '../building/snapping';
 import { BaseBuildingManager } from '../building/BaseBuildingManager';
 import {
   advanceLunarPhase,
@@ -74,6 +84,7 @@ import {
   type RoverTelemetry,
 } from '../vehicle/LunarRoverController';
 import { LunarAudioEngine } from '../audio/LunarAudioEngine';
+import { createStarshipBase } from '../world/StarshipBase';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -86,8 +97,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Creates an infinite-horizon procedural starfield dome + Earthrise anchored to skyRoot. */
-function createLunarSky(scene: Scene): TransformNode {
+interface LunarSkyHandle {
+  skyRoot: TransformNode;
+  earthMesh: Mesh;
+  cloudMesh: Mesh;
+}
+
+/**
+ * Creates an infinite-horizon procedural starfield dome + photorealistic Earthrise
+ * using NASA Earth Observatory's Blue Marble Next Generation texture (Wikimedia Commons, Public Domain),
+ * complete with 23.4° axial tilt, drifting translucent cloud deck, and subtle atmospheric halo.
+ */
+function createLunarSky(scene: Scene): LunarSkyHandle {
   const skyRoot = new TransformNode('lunarSkyRoot', scene);
 
   const starProto = MeshBuilder.CreateBox('starProto', { size: 0.72 }, scene);
@@ -99,7 +120,7 @@ function createLunarSky(scene: Scene): TransformNode {
   starProto.alwaysSelectAsActiveMesh = true;
   starProto.parent = skyRoot;
 
-  const starCount = 850;
+  const starCount = 900;
   const matrices = new Float32Array(starCount * 16);
   const rng = mulberry32(19690720);
   const tmpMatrix = new Matrix();
@@ -123,47 +144,83 @@ function createLunarSky(scene: Scene): TransformNode {
   }
   starProto.thinInstanceSetBuffer('matrix', matrices, 16, true);
 
-  // Earthrise prominently visible above the northeastern lunar horizon on spawn
-  const earth = MeshBuilder.CreateSphere('earthrise', { diameter: 34, segments: 32 }, scene);
-  earth.position.set(175, 58, 190);
+  // Earthrise framed prominently beside the landed SpaceX Starship above the lunar horizon on spawn
+  const earthPivot = new TransformNode('earthrisePivot', scene);
+  earthPivot.position.set(92, 74, 228);
+  earthPivot.rotation.z = 0.41; // 23.4° authentic axial tilt
+  earthPivot.parent = skyRoot;
+
+  const earth = MeshBuilder.CreateSphere('earthrise', { diameter: 38, segments: 48 }, scene);
+  earth.parent = earthPivot;
+  earth.rotation.y = 2.65; // Show Europe, Africa & Atlantic clearly on spawn
   earth.isPickable = false;
   earth.alwaysSelectAsActiveMesh = true;
-  earth.parent = skyRoot;
 
-  const earthTex = new DynamicTexture('earthTex', 256, scene, true);
-  const ctx = earthTex.getContext() as unknown as CanvasRenderingContext2D;
-  ctx.fillStyle = '#0f3d7a';
-  ctx.fillRect(0, 0, 256, 256);
-
-  const erng = mulberry32(9001);
-  ctx.fillStyle = '#2d6a4f';
-  for (let i = 0; i < 18; i++) {
-    ctx.beginPath();
-    ctx.ellipse(erng() * 256, 35 + erng() * 185, 14 + erng() * 26, 8 + erng() * 16, erng() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.fillStyle = 'rgba(235, 245, 255, 0.46)';
-  for (let i = 0; i < 36; i++) {
-    ctx.beginPath();
-    ctx.ellipse(erng() * 256, 20 + erng() * 216, 18 + erng() * 44, 3 + erng() * 8, (erng() - 0.5) * 0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  earthTex.update(true);
+  // Photorealistic NASA Blue Marble Next Generation equirectangular map (bundled locally for 100% offline PWA)
+  const earthTex = new Texture('./textures/earth-blue-marble.jpg', scene, false, true);
+  earthTex.anisotropicFilteringLevel = 4;
 
   const earthMat = new StandardMaterial('earthMat', scene);
   earthMat.diffuseTexture = earthTex;
   earthMat.emissiveTexture = earthTex;
-  earthMat.emissiveColor = new Color3(0.45, 0.68, 0.98);
-  earthMat.specularColor = new Color3(0.15, 0.25, 0.4);
+  earthMat.emissiveColor = new Color3(0.46, 0.52, 0.6);
+  earthMat.specularColor = new Color3(0.14, 0.24, 0.38);
+  earthMat.specularPower = 24;
   earth.material = earthMat;
 
-  return skyRoot;
+  // Subtle translucent procedural cloud layer slightly above Earth's surface
+  const cloudMesh = MeshBuilder.CreateSphere('earthClouds', { diameter: 38.65, segments: 36 }, scene);
+  cloudMesh.parent = earthPivot;
+  cloudMesh.isPickable = false;
+  cloudMesh.alwaysSelectAsActiveMesh = true;
+
+  const cloudTex = new DynamicTexture('earthCloudTex', { width: 512, height: 256 }, scene, true);
+  cloudTex.hasAlpha = true;
+  const cctx = cloudTex.getContext() as unknown as CanvasRenderingContext2D;
+  cctx.clearRect(0, 0, 512, 256);
+  const crng = mulberry32(20261229);
+  for (let i = 0; i < 64; i++) {
+    const cx = crng() * 512;
+    const cy = 22 + crng() * 212;
+    const rx = 14 + crng() * 48;
+    const ry = 3 + crng() * 10;
+    const alpha = 0.08 + crng() * 0.22;
+    cctx.fillStyle = `rgba(245, 250, 255, ${alpha.toFixed(2)})`;
+    cctx.beginPath();
+    cctx.ellipse(cx, cy, rx, ry, (crng() - 0.5) * 0.35, 0, Math.PI * 2);
+    cctx.fill();
+  }
+  cloudTex.update(true);
+
+  const cloudMat = new StandardMaterial('earthCloudMat', scene);
+  cloudMat.diffuseTexture = cloudTex;
+  cloudMat.emissiveTexture = cloudTex;
+  cloudMat.emissiveColor = new Color3(0.62, 0.68, 0.78);
+  cloudMat.useAlphaFromDiffuseTexture = true;
+  cloudMat.specularColor = Color3.Black();
+  cloudMat.backFaceCulling = true;
+  cloudMesh.material = cloudMat;
+
+  // Thin atmospheric Rayleigh blue glow shell around Earth
+  const atmo = MeshBuilder.CreateSphere('earthAtmosphere', { diameter: 40.4, segments: 32 }, scene);
+  atmo.parent = earthPivot;
+  atmo.isPickable = false;
+  atmo.alwaysSelectAsActiveMesh = true;
+  const atmoMat = new StandardMaterial('earthAtmoMat', scene);
+  atmoMat.emissiveColor = new Color3(0.24, 0.56, 1.0);
+  atmoMat.diffuseColor = Color3.Black();
+  atmoMat.alpha = 0.14;
+  atmoMat.disableLighting = true;
+  atmo.material = atmoMat;
+
+  return { skyRoot, earthMesh: earth, cloudMesh };
 }
 
 export interface TargetedBaseModuleInfo {
   id: string;
   kind: ModuleKind;
   name: string;
+  powered: boolean;
 }
 
 export interface MoonSceneStats {
@@ -178,11 +235,18 @@ export interface MoonSceneStats {
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
   isMining: boolean;
+  inColdCrater: boolean;
   base: BaseSimulationState;
   buildMode: boolean;
+  cableMode: boolean;
+  selectedBuildTier: TechTier;
   selectedModuleKind: ModuleKind;
   buildPreview: PlacementCandidate | null;
   targetedModule: TargetedBaseModuleInfo | null;
+  cableStartNodeId: string | null;
+  cableStartNodeName: string | null;
+  targetedPowerNode: TargetedPowerNode | null;
+  cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
   inRover: boolean;
@@ -209,10 +273,15 @@ export interface MoonSceneController {
   toggleRoverHeadlights: () => void;
   advanceLunarTime: (phaseDelta: number) => void;
   setBuildMode: (active: boolean) => void;
+  setCableMode: (active: boolean) => void;
+  selectBuildTier: (tier: TechTier) => void;
   selectModuleKind: (kind: ModuleKind) => void;
   rotateBuildGhost: () => void;
   placeCurrentGhost: () => boolean;
   dismantleTargetedModule: () => boolean;
+  triggerCableAction: () => boolean;
+  disconnectTargetedCables: () => boolean;
+  cancelCableStart: () => void;
   useConsumable: (item: 'o2_canister' | 'battery_cell') => boolean;
   craftRecipe: (recipeId: FieldRecipe['id']) => boolean;
   emergencyRescue: () => void;
@@ -226,14 +295,14 @@ export interface MoonSceneController {
 }
 
 /**
- * Phase 4 Complete Lunar Survival Sandbox Scene:
- * - Procedural Web Worker heightmap terrain + multi-scale craters + basalt rocks
- * - Deterministic resource veins (Regolith, Crater Ice, Ilmenite Ore) + 3D EVA Mining Laser
- * - Modular base building with magnetic socket snapping, ghost preview, Havok colliders & 3D conduits
- * - Local power/battery/O2 base network simulation coupled to dynamic Lunar Day/Night solar cycle
- * - Havok 4x4 Lunar Rover with headlights, solar/base battery charging & chase camera
- * - 100% offline procedural Web Audio API soundscape (vacuum vs. Rover vs. pressurized Habitat)
- * - Schema v3 IndexedDB & `.moonsave` gzip persistence
+ * Lunar Survival Sandbox Scene:
+ * - Landed SpaceX Starship starter base with external power terminal & charging apron
+ * - Tesla Optimus-inspired humanoid robot POV arms + physical spinning rotary core drill
+ * - Energy-driven robot survival (O2 irrelevant; energy draw scales with movement, sprinting & drilling)
+ * - Explicit player-wired sagging 3D power cables (Solar -> Battery -> Factories -> Habitats)
+ * - 3 Tech Tiers (1: Robot & Power, 2: Factories, 3: Human Settler Habitats & Hydroponics)
+ * - Sparse geologically realistic deposits (Water Ice strictly in deep sheltered craters)
+ * - Photorealistic NASA Blue Marble Earth texture (Wikimedia Commons, offline bundled)
  */
 export async function createMoonScene(
   engine: AbstractEngine,
@@ -264,7 +333,7 @@ export async function createMoonScene(
   sunLight.diffuse = new Color3(1.0, 0.99, 0.96);
   sunLight.specular = new Color3(1.0, 0.99, 0.96);
   sunLight.shadowMinZ = 2;
-  sunLight.shadowMaxZ = 120;
+  sunLight.shadowMaxZ = 140;
   sunLight.shadowOrthoScale = 0.16;
 
   const earthshine = new HemisphericLight('earthshine', new Vector3(0, 1, 0), scene);
@@ -272,48 +341,23 @@ export async function createMoonScene(
   earthshine.diffuse = new Color3(0.45, 0.62, 0.92);
   earthshine.groundColor = new Color3(0.06, 0.07, 0.09);
 
-  // 3. Infinite-horizon starfield + Earthrise
-  const skyRoot = createLunarSky(scene);
+  // 3. Infinite-horizon starfield + photorealistic Blue Marble Earthrise
+  const sky = createLunarSky(scene);
 
-  // 4. First-Person EVA Player Controller & Cross-Device InputManager
+  // 4. First-Person Tesla Optimus Robot Controller & Cross-Device InputManager
   const input = new InputManager(canvas, callbacks.onPointerLockChange);
-  const player = new LunarPlayerController(scene, -5.8, -5.8, worldSeed);
+  const player = new LunarPlayerController(
+    scene,
+    DEFAULT_PLAYER_SPAWN.x,
+    DEFAULT_PLAYER_SPAWN.z,
+    worldSeed,
+  );
   scene.activeCamera = player.camera;
 
-  // 5. Shadow generator & landing pad landmark
+  // 5. Shadow generator & landed SpaceX Starship base landmark at (0, groundY, 0)
   const dynamicBodies: Array<{ mesh: Mesh; aggregate: PhysicsAggregate }> = [];
   let shadowGen: ShadowGenerator | CascadedShadowGenerator | null = null;
-
-  const padGroundY = sampleLunarHeight(0, 0, worldSeed);
-  const pad = MeshBuilder.CreateCylinder('landingPad', { diameter: 5.8, height: 0.24, tessellation: 8 }, scene);
-  pad.position.set(0, padGroundY + 0.12, 0);
-  const padMat = new PBRMaterial('padMat', scene);
-  padMat.albedoColor = new Color3(0.26, 0.29, 0.34);
-  padMat.metallic = 0.65;
-  padMat.roughness = 0.42;
-  pad.material = padMat;
-  pad.receiveShadows = true;
-  pad.freezeWorldMatrix();
-  new PhysicsAggregate(pad, PhysicsShapeType.CYLINDER, { mass: 0, restitution: 0.1, friction: 0.8 }, scene);
-
-  const beaconRing = MeshBuilder.CreateTorus('beaconRing', { diameter: 5.1, thickness: 0.08, tessellation: 32 }, scene);
-  beaconRing.position.set(0, pad.position.y + 0.13, 0);
-  const beaconMat = new StandardMaterial('beaconMat', scene);
-  beaconMat.emissiveColor = new Color3(0.22, 0.74, 0.97);
-  beaconMat.disableLighting = true;
-  beaconRing.material = beaconMat;
-  beaconRing.isPickable = false;
-  beaconRing.freezeWorldMatrix();
-
-  const mast = MeshBuilder.CreateCylinder('beaconMast', { diameterTop: 0.08, diameterBottom: 0.14, height: 3.4, tessellation: 8 }, scene);
-  mast.position.set(2.3, padGroundY + 1.7, 1.4);
-  mast.material = padMat;
-  mast.freezeWorldMatrix();
-  const mastLamp = MeshBuilder.CreateSphere('beaconMastLamp', { diameter: 0.24, segments: 12 }, scene);
-  mastLamp.position.set(2.3, padGroundY + 3.45, 1.4);
-  mastLamp.material = beaconMat;
-  mastLamp.isPickable = false;
-  mastLamp.freezeWorldMatrix();
+  const starship = createStarshipBase(scene, null, worldSeed);
 
   const rebuildShadows = (quality: QualityLevel) => {
     if (shadowGen) {
@@ -327,7 +371,7 @@ export async function createMoonScene(
       csm.numCascades = preset.shadowCascades;
       csm.lambda = 0.65;
       csm.stabilizeCascades = true;
-      csm.shadowMaxZ = 75;
+      csm.shadowMaxZ = 85;
       csm.bias = 0.0008;
       csm.normalBias = 0.02;
       shadowGen = csm;
@@ -339,8 +383,7 @@ export async function createMoonScene(
       shadowGen = sg;
     }
 
-    shadowGen.addShadowCaster(pad, true);
-    shadowGen.addShadowCaster(mast, true);
+    starship.setShadowGenerator(shadowGen);
     for (const item of dynamicBodies) {
       shadowGen.addShadowCaster(item.mesh, true);
     }
@@ -348,30 +391,40 @@ export async function createMoonScene(
 
   rebuildShadows(initialQuality);
 
-  // 6. Terrain chunks, resource veins, modular base building, Lunar Rover & procedural Web Audio
+  // 6. Terrain chunks, sparse resource veins, modular base + cable manager, Rover & Web Audio
   const terrain = new TerrainChunkManager(scene, initialQuality, shadowGen, worldSeed);
   terrain.ensureSpawnChunkReady();
 
   const resources = new ResourceNodeManager(scene, worldSeed, initialSave?.depletedNodeIds ?? []);
   const building = new BaseBuildingManager(scene, shadowGen, worldSeed);
+  building.setStarshipAnchor(starship.terminalPosition, starship.groundY);
   const rover = new LunarRoverController(scene, shadowGen, worldSeed);
   const audio = new LunarAudioEngine();
 
-  // 7. Survival, Inventory, Build Mode, Lunar Cycle, Rover & Base Network state
+  // 7. Robot Survival, Inventory, Build/Cable Mode, Tech Tiers, Lunar Cycle & Base Network state
   let suit: SuitVitals = createInitialSuitVitals();
   let inventory: InventoryMap = createDefaultInventory();
   let playTimeSec = 0;
   let targetNode: TargetedResourceNode | null = null;
   let isMiningNow = false;
+  let inColdCrater = false;
 
   let buildMode = false;
+  let cableMode = false;
+  let selectedBuildTier: TechTier = 1;
   let selectedModuleKind: ModuleKind = 'solar_panel';
   let manualRotationY = 0;
   let buildPreview: PlacementCandidate | null = null;
   let targetedModule: TargetedBaseModuleInfo | null = null;
+  let cableStartNodeId: string | null = null;
+  let cableStartNodeName: string | null = null;
+  let targetedPowerNode: TargetedPowerNode | null = null;
+  let cableValidation: CableValidationResult | null = null;
+
   let baseSim: BaseSimulationState = createEmptyBaseSimState();
   let baseStoredEnergy = 0;
   let lastLinkHash = '';
+  let prevUnlockedTier: TechTier = 1;
 
   let lunarCyclePhase = initialSave?.lunarCyclePhase ?? INITIAL_LUNAR_CYCLE_PHASE;
   let cycleSnapshot: LunarCycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
@@ -385,19 +438,44 @@ export async function createMoonScene(
     );
     sunLight.direction.copyFrom(sunDirection);
     sunLight.position.set(
-      anchorX - sunDirection.x * 48,
-      anchorY - sunDirection.y * 48,
-      anchorZ - sunDirection.z * 48,
+      anchorX - sunDirection.x * 54,
+      anchorY - sunDirection.y * 54,
+      anchorZ - sunDirection.z * 54,
     );
     sunLight.intensity = cycleSnapshot.sunIntensity;
     earthshine.intensity = cycleSnapshot.earthshineIntensity;
   };
 
   const syncBaseConduits = (force = false) => {
-    const hash = `${baseSim.links.length}:${baseSim.anyPowered ? 1 : 0}:${baseSim.totalModules}`;
+    const hash = [
+      baseSim.links.map((l) => `${l.id}:${l.powered ? 1 : 0}`).join(','),
+      baseSim.poweredModuleIds.join(','),
+      baseSim.totalModules,
+    ].join('|');
     if (force || hash !== lastLinkHash) {
       lastLinkHash = hash;
-      building.syncConduitLinks(baseSim.links, baseSim.anyPowered);
+      building.syncConduitLinks(baseSim.links, baseSim.poweredModuleIds);
+    }
+  };
+
+  const refreshBaseSimulationNow = (dtSec = 0) => {
+    const p = player.getPosition();
+    baseSim = stepBaseSimulation({
+      prevStoredEnergy: baseStoredEnergy,
+      modules: building.getRecords(),
+      cables: building.getCables(),
+      playerX: p.x,
+      playerZ: p.z,
+      dtSec,
+      sunlightFactor: cycleSnapshot.sunlightFactor,
+    });
+    baseStoredEnergy = baseSim.storedEnergy;
+    syncBaseConduits(false);
+
+    if (baseSim.unlockedTechTier > prevUnlockedTier) {
+      prevUnlockedTier = baseSim.unlockedTechTier;
+      const tierInfo = TECH_TIERS[baseSim.unlockedTechTier];
+      callbacks.onNotice?.(`🎉 ${tierInfo.label} freigeschaltet!`);
     }
   };
 
@@ -415,7 +493,7 @@ export async function createMoonScene(
 
     suit = {
       ...createInitialSuitVitals(),
-      oxygen: save.suit.oxygen,
+      oxygen: 100,
       power: save.suit.power,
       suitTempC: save.suit.suitTempC,
       health: save.suit.health,
@@ -429,14 +507,17 @@ export async function createMoonScene(
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds(save.depletedNodeIds, p.x, p.z);
     building.restoreModules(save.placedModules ?? []);
+    building.restoreCables(save.powerCables ?? []);
     baseSim = stepBaseSimulation({
       prevStoredEnergy: baseStoredEnergy,
       modules: building.getRecords(),
+      cables: building.getCables(),
       playerX: p.x,
       playerZ: p.z,
       dtSec: 0,
       sunlightFactor: cycleSnapshot.sunlightFactor,
     });
+    prevUnlockedTier = baseSim.unlockedTechTier;
     syncBaseConduits(true);
     applyCycleLighting(p.x, p.y, p.z);
   };
@@ -450,7 +531,7 @@ export async function createMoonScene(
     applyCycleLighting(spawnPos.x, spawnPos.y, spawnPos.z);
   }
 
-  // 8. Interactive Havok 1/6 g supply crates
+  // 8. Interactive Havok 1/6 g supply crates placed beside the Starship ramp
   const crateMat = new PBRMaterial('supplyCrateMat', scene);
   crateMat.albedoColor = new Color3(0.84, 0.86, 0.9);
   crateMat.metallic = 0.35;
@@ -489,9 +570,8 @@ export async function createMoonScene(
     dynamicBodies.push({ mesh: crate, aggregate });
   };
 
-  spawnCrateAt(-0.8, padGroundY + 4.8, 0.6);
-  spawnCrateAt(0.7, padGroundY + 6.2, -0.5);
-  spawnCrateAt(0.1, padGroundY + 7.6, 0.9);
+  spawnCrateAt(-4.8, starship.groundY + 3.2, -5.2);
+  spawnCrateAt(-3.6, starship.groundY + 4.4, -5.9);
 
   const dropSupplyCrate = () => {
     const activeCam = inRover ? rover.camera : player.camera;
@@ -503,7 +583,14 @@ export async function createMoonScene(
     spawnCrateAt(dropX, Math.max(p.y + 4.2, groundY + 5.5), dropZ);
   };
 
-  // Build Mode actions
+  // Build Mode & Power Cable Wiring Mode actions
+  const clearCableSelection = () => {
+    cableStartNodeId = null;
+    cableStartNodeName = null;
+    cableValidation = null;
+    building.hideCablePreview();
+  };
+
   const setBuildMode = (active: boolean) => {
     if (active && inRover) {
       callbacks.onNotice?.('Verlasse zuerst den Mond-Rover (Taste V), um Module zu bauen.');
@@ -511,9 +598,44 @@ export async function createMoonScene(
     }
     buildMode = active;
     if (!active) {
+      cableMode = false;
+      clearCableSelection();
       building.hideGhost();
       buildPreview = null;
       targetedModule = null;
+      targetedPowerNode = null;
+    }
+  };
+
+  const setCableMode = (active: boolean) => {
+    if (active && inRover) {
+      callbacks.onNotice?.('Verlasse zuerst den Mond-Rover (Taste V), um Stromleitungen zu ziehen.');
+      return;
+    }
+    cableMode = active;
+    if (active) {
+      buildMode = true;
+      building.hideGhost();
+      buildPreview = null;
+      callbacks.onNotice?.(
+        'Stromleitungs-Modus: Klicke zwei Module (oder den Starship-Verteiler) zum Verkabeln an.',
+      );
+    } else {
+      clearCableSelection();
+      targetedPowerNode = null;
+    }
+  };
+
+  const selectBuildTier = (tier: TechTier) => {
+    selectedBuildTier = tier;
+    cableMode = false;
+    clearCableSelection();
+    const tierModules = MODULES_BY_TIER[tier];
+    if (tierModules.length > 0 && MODULE_CATALOG[selectedModuleKind].tier !== tier) {
+      selectedModuleKind = tierModules[0];
+    }
+    if (!buildMode && !inRover) {
+      buildMode = true;
     }
   };
 
@@ -522,7 +644,11 @@ export async function createMoonScene(
       callbacks.onNotice?.('Verlasse zuerst den Mond-Rover (Taste V), um Module zu bauen.');
       return;
     }
+    const def = MODULE_CATALOG[kind];
+    selectedBuildTier = def.tier;
     selectedModuleKind = kind;
+    cableMode = false;
+    clearCableSelection();
     if (!buildMode) {
       buildMode = true;
     }
@@ -533,7 +659,12 @@ export async function createMoonScene(
   };
 
   const placeCurrentGhost = (): boolean => {
-    if (!buildMode || !buildPreview || inRover) return false;
+    if (!buildMode || cableMode || !buildPreview || inRover) return false;
+    const def = MODULE_CATALOG[buildPreview.kind];
+    if (def.tier > baseSim.unlockedTechTier) {
+      callbacks.onNotice?.(TECH_TIERS[def.tier].unlockRequirement);
+      return false;
+    }
     if (!buildPreview.valid) {
       callbacks.onNotice?.(buildPreview.reason ?? 'Hier nicht platzierbar.');
       return false;
@@ -546,7 +677,7 @@ export async function createMoonScene(
     }
 
     inventory = nextInv;
-    const placed = building.placeModule({
+    building.placeModule({
       kind: buildPreview.kind,
       x: buildPreview.x,
       y: buildPreview.y,
@@ -554,49 +685,107 @@ export async function createMoonScene(
       rotationY: buildPreview.rotationY,
     });
 
-    const p = player.getPosition();
-    baseSim = stepBaseSimulation({
-      prevStoredEnergy: baseStoredEnergy,
-      modules: building.getRecords(),
-      playerX: p.x,
-      playerZ: p.z,
-      dtSec: 0,
-      sunlightFactor: cycleSnapshot.sunlightFactor,
-    });
-    baseStoredEnergy = baseSim.storedEnergy;
+    refreshBaseSimulationNow(0);
     syncBaseConduits(true);
     audio.playBuildChime(false);
 
-    const def = MODULE_CATALOG[placed.kind];
     callbacks.onNotice?.(
       buildPreview.snappedToModuleId
-        ? `${def.name} magnetisch angedockt!`
-        : `${def.name} errichtet.`,
+        ? `${def.name} angedockt — Stromleitung (C) anschließen!`
+        : `${def.name} errichtet — per Stromleitung (C) verbinden!`,
     );
     return true;
   };
 
   const dismantleTargetedModule = (): boolean => {
-    if (!buildMode || !targetedModule || inRover) return false;
+    if (!buildMode || cableMode || !targetedModule || inRover) return false;
     const removed = building.removeModule(targetedModule.id);
     if (!removed) return false;
 
     inventory = refundModuleCost(inventory, removed.kind);
-    const p = player.getPosition();
-    baseSim = stepBaseSimulation({
-      prevStoredEnergy: baseStoredEnergy,
-      modules: building.getRecords(),
-      playerX: p.x,
-      playerZ: p.z,
-      dtSec: 0,
-      sunlightFactor: cycleSnapshot.sunlightFactor,
-    });
-    baseStoredEnergy = baseSim.storedEnergy;
+    refreshBaseSimulationNow(0);
     syncBaseConduits(true);
     audio.playBuildChime(true);
 
     callbacks.onNotice?.(`${MODULE_CATALOG[removed.kind].name} zurückgebaut (100 % erstattet).`);
     targetedModule = null;
+    return true;
+  };
+
+  const triggerCableAction = (): boolean => {
+    if (!cableMode || inRover) return false;
+    if (!targetedPowerNode) {
+      if (cableStartNodeId) {
+        clearCableSelection();
+        callbacks.onNotice?.('Stromleitung abgebrochen.');
+      } else {
+        callbacks.onNotice?.('Ziele auf ein Modul oder den Starship-Stromverteiler.');
+      }
+      return false;
+    }
+
+    if (!cableStartNodeId) {
+      cableStartNodeId = targetedPowerNode.id;
+      cableStartNodeName = targetedPowerNode.name;
+      audio.playPickupChime();
+      callbacks.onNotice?.(`Startpunkt: ${targetedPowerNode.name} — Zielmodul anklicken!`);
+      return true;
+    }
+
+    if (cableStartNodeId === targetedPowerNode.id) {
+      clearCableSelection();
+      callbacks.onNotice?.('Kabelauswahl aufgehoben.');
+      return false;
+    }
+
+    // Toggle existing cable off if already connected
+    const validation = validatePowerCableConnection({
+      fromId: cableStartNodeId,
+      toId: targetedPowerNode.id,
+      modules: building.getRecords(),
+      existingCables: building.getCables(),
+    });
+
+    if (validation.alreadyConnected) {
+      building.removeCableBetween(cableStartNodeId, targetedPowerNode.id);
+      clearCableSelection();
+      refreshBaseSimulationNow(0);
+      syncBaseConduits(true);
+      audio.playBuildChime(true);
+      callbacks.onNotice?.('Stromleitung getrennt.');
+      return true;
+    }
+
+    const res = building.addCable(cableStartNodeId, targetedPowerNode.id);
+    if (!res.cable) {
+      callbacks.onNotice?.(res.reason ?? 'Stromleitung nicht möglich.');
+      return false;
+    }
+
+    const startName = cableStartNodeName ?? 'Modul';
+    const endName = targetedPowerNode.name;
+    clearCableSelection();
+    refreshBaseSimulationNow(0);
+    syncBaseConduits(true);
+    audio.playBuildChime(false);
+    callbacks.onNotice?.(`⚡ Stromleitung verbunden: ${startName} ↔ ${endName}`);
+    return true;
+  };
+
+  const disconnectTargetedCables = (): boolean => {
+    if (!cableMode || inRover) return false;
+    if (cableStartNodeId) {
+      clearCableSelection();
+      callbacks.onNotice?.('Kabelziehung abgebrochen.');
+      return true;
+    }
+    if (!targetedPowerNode) return false;
+    const count = building.removeCablesForNode(targetedPowerNode.id);
+    if (count === 0) return false;
+    refreshBaseSimulationNow(0);
+    syncBaseConduits(true);
+    audio.playBuildChime(true);
+    callbacks.onNotice?.(`${count} Stromleitung(en) von ${targetedPowerNode.name} getrennt.`);
     return true;
   };
 
@@ -623,13 +812,15 @@ export async function createMoonScene(
     setBuildMode(false);
     targetNode = null;
     isMiningNow = false;
-    resources.updateMining(false, null, beamOrigin, 0);
+    resources.updateMining(false, null, drillOrigin, 0);
 
     rover.setOccupied(true);
     scene.activeCamera = rover.camera;
     inRover = true;
     audio.playBuildChime(false);
-    callbacks.onNotice?.('Mond-Rover bemannt — WASD: Fahren · Shift: Boost · F: Scheinwerfer · V: Aussteigen');
+    callbacks.onNotice?.(
+      'Mond-Rover gekoppelt — WASD: Fahren · Shift: Boost · F: Scheinwerfer · V: Aussteigen',
+    );
     return true;
   };
 
@@ -646,25 +837,32 @@ export async function createMoonScene(
   };
 
   const useConsumable = (item: 'o2_canister' | 'battery_cell'): boolean => {
+    if (item === 'o2_canister') {
+      callbacks.onNotice?.('Optimus ist ein Roboter und benötigt keinen Sauerstoff.');
+      return false;
+    }
     const nextInv = consumeItem(inventory, item, 1);
     if (!nextInv) return false;
     inventory = nextInv;
     audio.playPickupChime();
-    if (item === 'o2_canister') {
-      suit = { ...suit, oxygen: Math.min(100, Math.round((suit.oxygen + 45) * 100) / 100) };
-      callbacks.onNotice?.('O₂-Kanister genutzt (+45 % Sauerstoff)');
-    } else {
-      suit = { ...suit, power: Math.min(100, Math.round((suit.power + 45) * 100) / 100) };
-      callbacks.onNotice?.('Batteriezelle genutzt (+45 % Energie)');
-    }
+    suit = { ...suit, power: Math.min(100, Math.round((suit.power + 45) * 100) / 100) };
+    callbacks.onNotice?.('Reserve-Akku eingesetzt (+45 % Roboter-Energie)');
     return true;
   };
 
   const craftRecipe = (recipeId: FieldRecipe['id']): boolean => {
     const recipe = ALL_RECIPES.find((r) => r.id === recipeId);
     if (!recipe) return false;
+    if (recipe.requiresRefinery && !baseSim.nearRefinery) {
+      callbacks.onNotice?.('Benötigt eine bestromte Erz-Raffinerie (Stufe 2) in der Nähe.');
+      return false;
+    }
     if (recipe.requiresCraftingStation && !baseSim.nearCraftingStation) {
-      callbacks.onNotice?.('Benötigt eine mit Strom versorgte Crafting-Station in der Nähe.');
+      callbacks.onNotice?.('Benötigt eine bestromte Komponenten-Fabrik (Stufe 2) in der Nähe.');
+      return false;
+    }
+    if (recipe.requiresIcePlant && !baseSim.nearIcePlant) {
+      callbacks.onNotice?.('Benötigt ein bestromtes Eis- & Treibstoffwerk (Stufe 2) in der Nähe.');
       return false;
     }
     const nextInv = applyRecipe(inventory, recipe);
@@ -672,7 +870,7 @@ export async function createMoonScene(
     inventory = nextInv;
     audio.playPickupChime();
     const outDef = ITEM_CATALOG[recipe.output.item];
-    callbacks.onNotice?.(`Hergestellt: +${recipe.output.count} ${outDef.name}`);
+    callbacks.onNotice?.(`Gefertigt: +${recipe.output.count} ${outDef.name}`);
     return true;
   };
 
@@ -687,7 +885,7 @@ export async function createMoonScene(
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
     resources.updateStreaming(p.x, p.z, true);
-    callbacks.onNotice?.('Notfall-Bergung zum Landepad abgeschlossen.');
+    callbacks.onNotice?.('Optimus zum SpaceX Starship zurückgeführt & geladen.');
   };
 
   const resetWorldState = () => {
@@ -704,8 +902,12 @@ export async function createMoonScene(
     inventory = createDefaultInventory();
     playTimeSec = 0;
     baseStoredEnergy = 0;
+    prevUnlockedTier = 1;
+    selectedBuildTier = 1;
+    selectedModuleKind = 'solar_panel';
     setBuildMode(false);
     building.restoreModules([]);
+    building.restoreCables([]);
     baseSim = createEmptyBaseSimState();
     syncBaseConduits(true);
 
@@ -713,7 +915,7 @@ export async function createMoonScene(
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds([], p.x, p.z);
     applyCycleLighting(p.x, p.y, p.z);
-    callbacks.onNotice?.('Neue Mond-Mission gestartet.');
+    callbacks.onNotice?.('Neue Mond-Mission am Starship gestartet.');
   };
 
   const buildSaveSnapshot = (): MoonSaveData => {
@@ -728,13 +930,13 @@ export async function createMoonScene(
     return {
       schemaVersion: SAVE_SCHEMA_VERSION,
       slotId: AUTOSAVE_SLOT_ID,
-      saveName: 'Mond-Mission',
+      saveName: 'Starship-Mission',
       worldSeed,
       savedAt: Date.now(),
       playTimeSec: Math.round(playTimeSec),
       player: savedPlayer,
       suit: {
-        oxygen: suit.oxygen,
+        oxygen: 100,
         power: suit.power,
         suitTempC: suit.suitTempC,
         health: suit.health,
@@ -742,6 +944,7 @@ export async function createMoonScene(
       inventory: { ...inventory },
       depletedNodeIds: resources.getDepletedNodeIds(),
       placedModules: building.getRecords(),
+      powerCables: building.getCables(),
       baseStoredEnergy: Math.round(baseStoredEnergy * 100) / 100,
       lunarCyclePhase: Math.round(lunarCyclePhase * 10000) / 10000,
       rover: rover.getSaveState(),
@@ -773,12 +976,17 @@ export async function createMoonScene(
   let lastFrameTime = performance.now();
   const rayForward = new Vector3();
   const rayRight = new Vector3();
-  const beamOrigin = new Vector3();
+  const drillOrigin = new Vector3();
+  const cableAimPos = new Vector3();
 
   const stepAndRender = () => {
     const now = performance.now();
     const dtSec = Math.min(0.1, Math.max(0.001, (now - lastFrameTime) / 1000));
     lastFrameTime = now;
+
+    // Gentle real-time axial rotation of Blue Marble Earth & drifting clouds
+    sky.earthMesh.rotation.y += dtSec * 0.004;
+    sky.cloudMesh.rotation.y += dtSec * 0.0065;
 
     const frameInput = input.sample(dtSec);
 
@@ -789,15 +997,19 @@ export async function createMoonScene(
       toggleRover();
     }
 
-    if (!inRover) {
-      if (frameInput.toggleBuildJustPressed && !suit.incapacitated) {
+    if (!inRover && !suit.incapacitated) {
+      if (frameInput.toggleBuildJustPressed) {
         setBuildMode(!buildMode);
       }
-      if (frameInput.selectBuildSlot !== null && !suit.incapacitated) {
-        const kind = MODULE_ORDER[frameInput.selectBuildSlot];
+      if (frameInput.toggleCableJustPressed) {
+        setCableMode(!cableMode);
+      }
+      if (frameInput.selectBuildSlot !== null) {
+        const tierList = MODULES_BY_TIER[selectedBuildTier];
+        const kind = tierList[frameInput.selectBuildSlot];
         if (kind) selectModuleKind(kind);
       }
-      if (buildMode && frameInput.rotateBuildJustPressed) {
+      if (buildMode && !cableMode && frameInput.rotateBuildJustPressed) {
         rotateBuildGhost();
       }
     }
@@ -809,10 +1021,10 @@ export async function createMoonScene(
       cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
     }
 
-    // Check whether Rover sits near Lander or powered Base supply for rapid charging
+    // Check whether Rover sits near Starship apron or a powered base Charging Dock
     const roverPosBefore = rover.getPosition();
     const roverNearPower =
-      Math.hypot(roverPosBefore.x, roverPosBefore.z) <= 18 || baseSim.playerInBaseSupply;
+      Math.hypot(roverPosBefore.x, roverPosBefore.z) <= 14 || baseSim.playerInBaseSupply;
 
     if (!suit.incapacitated) {
       if (inRover) {
@@ -820,7 +1032,7 @@ export async function createMoonScene(
         const rPos = rover.getPosition();
         player.syncToVehicle(rPos.x, rPos.y, rPos.z);
       } else {
-        player.update(frameInput, dtSec);
+        player.update(frameInput, dtSec, suit.power < 8);
         rover.update(null, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
       }
     } else {
@@ -831,23 +1043,78 @@ export async function createMoonScene(
     terrain.update(anchorPos.x, anchorPos.z);
     resources.updateStreaming(anchorPos.x, anchorPos.z);
 
-    // Build Mode ghost & placement vs Mining Mode resource laser (only on EVA foot)
+    // Build / Power Cable Mode vs Mechanical Rotary Core Drill Mode
     if (inRover) {
       building.hideGhost();
+      building.hideCablePreview();
       buildPreview = null;
       targetedModule = null;
+      targetedPowerNode = null;
+      cableValidation = null;
       targetNode = null;
       isMiningNow = false;
-      resources.updateMining(false, null, beamOrigin, dtSec);
+      resources.updateMining(false, null, drillOrigin, dtSec);
     } else {
       player.camera.getDirectionToRef(Vector3.Forward(), rayForward);
       player.camera.getDirectionToRef(Vector3.Right(), rayRight);
 
-      if (buildMode && !suit.incapacitated) {
+      if (cableMode && !suit.incapacitated) {
+        building.hideGhost();
+        buildPreview = null;
+        targetedModule = null;
         targetNode = null;
         isMiningNow = false;
-        resources.updateMining(false, null, beamOrigin, dtSec);
+        resources.updateMining(false, null, drillOrigin, dtSec);
 
+        targetedPowerNode = building.findTargetedPowerNode(player.camera.position, rayForward);
+
+        if (cableStartNodeId) {
+          if (targetedPowerNode && targetedPowerNode.id !== cableStartNodeId) {
+            cableValidation = validatePowerCableConnection({
+              fromId: cableStartNodeId,
+              toId: targetedPowerNode.id,
+              modules: building.getRecords(),
+              existingCables: building.getCables(),
+            });
+            cableAimPos.set(
+              targetedPowerNode.terminalX,
+              targetedPowerNode.terminalY,
+              targetedPowerNode.terminalZ,
+            );
+            building.updateCablePreview(
+              cableStartNodeId,
+              cableAimPos,
+              cableValidation.valid || cableValidation.alreadyConnected,
+            );
+          } else {
+            cableValidation = null;
+            cableAimPos
+              .copyFrom(player.camera.position)
+              .addInPlaceFromFloats(rayForward.x * 5.2, rayForward.y * 5.2 - 0.15, rayForward.z * 5.2);
+            const startPos = building.getTerminalPosition(cableStartNodeId);
+            const withinRange = startPos ? Vector3.Distance(startPos, cableAimPos) <= 26.0 : false;
+            building.updateCablePreview(cableStartNodeId, cableAimPos, withinRange);
+          }
+        } else {
+          cableValidation = null;
+          building.hideCablePreview();
+        }
+
+        if (frameInput.primaryClickJustPressed) {
+          triggerCableAction();
+        }
+        if (frameInput.dismantleJustPressed) {
+          disconnectTargetedCables();
+        }
+      } else if (buildMode && !suit.incapacitated) {
+        building.hideCablePreview();
+        targetedPowerNode = null;
+        cableValidation = null;
+        targetNode = null;
+        isMiningNow = false;
+        resources.updateMining(false, null, drillOrigin, dtSec);
+
+        const def = MODULE_CATALOG[selectedModuleKind];
         buildPreview = building.updateGhost({
           active: true,
           kind: selectedModuleKind,
@@ -857,11 +1124,17 @@ export async function createMoonScene(
           playerZ: anchorPos.z,
           manualRotationY,
           canAfford: canAffordModule(inventory, selectedModuleKind),
+          tierUnlocked: def.tier <= baseSim.unlockedTechTier,
         });
 
         const aimedMod = building.findTargetedModule(player.camera.position, rayForward);
         targetedModule = aimedMod
-          ? { id: aimedMod.id, kind: aimedMod.kind, name: MODULE_CATALOG[aimedMod.kind].name }
+          ? {
+              id: aimedMod.id,
+              kind: aimedMod.kind,
+              name: MODULE_CATALOG[aimedMod.kind].name,
+              powered: baseSim.poweredModuleIds.includes(aimedMod.id),
+            }
           : null;
 
         if (frameInput.primaryClickJustPressed) {
@@ -872,49 +1145,50 @@ export async function createMoonScene(
         }
       } else {
         building.hideGhost();
+        building.hideCablePreview();
         buildPreview = null;
         targetedModule = null;
+        targetedPowerNode = null;
+        cableValidation = null;
 
         targetNode = suit.incapacitated
           ? null
           : resources.findTargetedNode(player.camera.position, rayForward);
 
-        const canFireLaser =
+        const canDrill =
           !suit.incapacitated && frameInput.mineHeld && targetNode !== null && suit.power > 0.5;
-        isMiningNow = canFireLaser;
+        isMiningNow = canDrill;
 
-        beamOrigin
+        drillOrigin
           .copyFrom(player.camera.position)
-          .addInPlaceFromFloats(rayRight.x * 0.34, rayRight.y * 0.34 - 0.24, rayRight.z * 0.34)
-          .addInPlaceFromFloats(rayForward.x * 0.45, rayForward.y * 0.45, rayForward.z * 0.45);
+          .addInPlaceFromFloats(rayRight.x * 0.28, rayRight.y * 0.28 - 0.22, rayRight.z * 0.28)
+          .addInPlaceFromFloats(rayForward.x * 0.65, rayForward.y * 0.65, rayForward.z * 0.65);
 
-        const harvest = resources.updateMining(canFireLaser, targetNode, beamOrigin, dtSec);
+        const harvest = resources.updateMining(canDrill, targetNode, drillOrigin, dtSec);
         if (harvest) {
           inventory = addItem(inventory, harvest.kind, harvest.amount);
           audio.playPickupChime();
           const itemDef = ITEM_CATALOG[harvest.kind];
-          callbacks.onNotice?.(`+${harvest.amount} ${itemDef.name} abgebaut`);
+          callbacks.onNotice?.(`+${harvest.amount} ${itemDef.name} erbohrt`);
         }
       }
     }
 
-    // Step Local Base Power & Oxygen Network Simulation coupled to Lunar Day/Night solar output!
-    baseSim = stepBaseSimulation({
-      prevStoredEnergy: baseStoredEnergy,
-      modules: building.getRecords(),
-      playerX: anchorPos.x,
-      playerZ: anchorPos.z,
-      dtSec,
-      sunlightFactor: cycleSnapshot.sunlightFactor,
-    });
-    baseStoredEnergy = baseSim.storedEnergy;
-    syncBaseConduits(false);
+    // Step Explicit Power Cable Base Simulation coupled to Lunar Day/Night solar output
+    refreshBaseSimulationNow(dtSec);
 
-    // Step EVA Suit Survival Simulation (incorporating Lunar Night thermal drop, Base & Rover shelter!)
+    // Step Tesla Optimus Robot Energy & Thermal Simulation (no O2 needed; movement drains power!)
     const surface = sampleLunarSurface(anchorPos.x, anchorPos.z, worldSeed);
+    inColdCrater = surface.craterDelta <= ICE_CRATER_THRESHOLD;
     const distToLander = Math.hypot(anchorPos.x, anchorPos.z);
     const playerStats = player.getTelemetry();
     const roverStats = rover.getTelemetry();
+    const isMovingSprinting =
+      !inRover &&
+      frameInput.sprint &&
+      suit.power >= 8 &&
+      (Math.abs(frameInput.moveX) > 0.1 || Math.abs(frameInput.moveZ) > 0.1);
+    const jetpackActive = !inRover && player.isJetpackActive();
 
     suit = stepSuitSimulation(suit, {
       dtSec,
@@ -922,10 +1196,9 @@ export async function createMoonScene(
       craterDelta: surface.craterDelta,
       lampOn: !inRover && playerStats.lampOn,
       isMining: isMiningNow,
-      isSprinting:
-        !inRover &&
-        frameInput.sprint &&
-        (Math.abs(frameInput.moveX) > 0.1 || Math.abs(frameInput.moveZ) > 0.1),
+      isSprinting: isMovingSprinting,
+      moveSpeed: inRover ? 0 : playerStats.speed,
+      jetpackActive,
       inBaseSupply: baseSim.playerInBaseSupply,
       sunlightFactor: cycleSnapshot.sunlightFactor,
       inRover,
@@ -935,9 +1208,20 @@ export async function createMoonScene(
       player.setLampEnabled(false);
     }
 
-    // Update procedural Web Audio soundscape
-    const jetpackActive =
-      !inRover && !playerStats.grounded && frameInput.jumpHeld && playerStats.jetpackFuel > 1;
+    // Animate visible First-Person Tesla Optimus arms & spinning rotary core drill
+    player.updateOptimusRig({
+      dtSec,
+      visible: !inRover && !suit.incapacitated,
+      speed: playerStats.speed,
+      sprinting: isMovingSprinting,
+      grounded: playerStats.grounded,
+      isMining: isMiningNow,
+      buildMode: buildMode && !cableMode,
+      cableMode,
+      powerPercent: suit.power,
+    });
+
+    // Update procedural Web Audio soundscape (no oxygen alarm — battery warning only!)
     audio.update({
       dtSec,
       inSupplyZone: suit.inSupplyZone,
@@ -947,10 +1231,10 @@ export async function createMoonScene(
       isMining: isMiningNow,
       inRover,
       roverSpeed: roverStats.speedMs,
-      lowVitalWarning: !suit.incapacitated && (suit.oxygen < 22 || suit.power < 18),
+      lowVitalWarning: !suit.incapacitated && suit.power < 18,
     });
 
-    skyRoot.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+    sky.skyRoot.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
     applyCycleLighting(anchorPos.x, anchorPos.y, anchorPos.z);
 
     scene.render();
@@ -970,10 +1254,15 @@ export async function createMoonScene(
     toggleRoverHeadlights,
     advanceLunarTime,
     setBuildMode,
+    setCableMode,
+    selectBuildTier,
     selectModuleKind,
     rotateBuildGhost,
     placeCurrentGhost,
     dismantleTargetedModule,
+    triggerCableAction,
+    disconnectTargetedCables,
+    cancelCableStart: clearCableSelection,
     useConsumable,
     craftRecipe,
     emergencyRescue,
@@ -997,11 +1286,18 @@ export async function createMoonScene(
         inventory,
         targetNode,
         isMining: isMiningNow,
+        inColdCrater,
         base: baseSim,
         buildMode,
+        cableMode,
+        selectedBuildTier,
         selectedModuleKind,
         buildPreview,
         targetedModule,
+        cableStartNodeId,
+        cableStartNodeName,
+        targetedPowerNode,
+        cableValidation,
         lunarCycle: cycleSnapshot,
         rover: rover.getTelemetry(),
         inRover,
@@ -1016,6 +1312,7 @@ export async function createMoonScene(
       building.dispose();
       resources.dispose();
       terrain.dispose();
+      starship.dispose();
       for (const item of dynamicBodies) {
         item.aggregate.dispose();
       }

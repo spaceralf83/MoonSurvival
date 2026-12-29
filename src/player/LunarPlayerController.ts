@@ -11,6 +11,7 @@ import { PhysicsRaycastResult } from '@babylonjs/core/Physics/physicsRaycastResu
 
 import type { InputFrame } from '../input/InputManager';
 import { DEFAULT_WORLD_SEED, sampleLunarHeight } from '../terrain/lunarHeightmap';
+import { OptimusRig, type OptimusRigFrameState } from './OptimusRig';
 
 const CAPSULE_HEIGHT = 1.8;
 const CAPSULE_RADIUS = 0.38;
@@ -22,6 +23,13 @@ const JETPACK_ACCEL = 3.6; // Net upward acceleration ~2.0 m/s² against 1.62 m/
 const JETPACK_BURN_RATE = 34; // % per second
 const JETPACK_RECHARGE_RATE = 22; // % per second when grounded
 const MAX_PITCH = Math.PI * 0.46;
+
+export const DEFAULT_PLAYER_SPAWN = {
+  x: -8.6,
+  z: -8.6,
+  yaw: 0.72,
+  pitch: -0.08,
+} as const;
 
 export interface PlayerTelemetry {
   x: number;
@@ -35,9 +43,9 @@ export interface PlayerTelemetry {
 }
 
 /**
- * First-Person EVA Astronaut controller powered by Havok Physics V2 under 1/6 g lunar gravity.
- * Supports low-gravity hops, rechargeable EVA jetpack boost, toggleable helmet spotlight,
- * and a heightmap safety floor so the player can never tunnel through streaming terrain.
+ * First-Person Tesla Optimus Robot controller powered by Havok Physics V2 under 1/6 g lunar gravity.
+ * Supports articulated POV robot arms & rotary drill, low-gravity hops, stabilizer thrusters,
+ * visor LED spotlight, and a heightmap safety floor so the robot can never tunnel through terrain.
  */
 export class LunarPlayerController {
   public readonly camera: UniversalCamera;
@@ -46,27 +54,34 @@ export class LunarPlayerController {
   private readonly colliderMesh: Mesh;
   private readonly aggregate: PhysicsAggregate;
   private readonly helmetLamp: SpotLight;
+  private readonly optimusRig: OptimusRig;
   private readonly rayResult = new PhysicsRaycastResult();
   private readonly rayStart = new Vector3();
   private readonly rayEnd = new Vector3();
   private readonly velTmp = new Vector3();
 
-  private yaw = 0.45; // Start looking toward nearby sunlit craters & landing pad
-  private pitch = 0.08;
+  private yaw: number = DEFAULT_PLAYER_SPAWN.yaw; // Start looking toward the landed SpaceX Starship
+  private pitch: number = DEFAULT_PLAYER_SPAWN.pitch;
   private grounded = true;
   private airborneTime = 0;
   private jetpackFuel = 100;
   private lampOn = true;
   private headBobPhase = 0;
+  private lastJetpackActive = false;
 
-  constructor(scene: Scene, spawnX = -4.2, spawnZ = -4.2, seed: number = DEFAULT_WORLD_SEED) {
+  constructor(
+    scene: Scene,
+    spawnX: number = DEFAULT_PLAYER_SPAWN.x,
+    spawnZ: number = DEFAULT_PLAYER_SPAWN.z,
+    seed: number = DEFAULT_WORLD_SEED,
+  ) {
     this.scene = scene;
     this.seed = seed;
 
     const groundY = sampleLunarHeight(spawnX, spawnZ, seed);
     const spawnY = groundY + CAPSULE_HEIGHT * 0.5 + 0.35;
 
-    // Invisible dynamic physics capsule representing the astronaut in EVA suit
+    // Invisible dynamic physics capsule representing the Optimus robot chassis
     this.colliderMesh = MeshBuilder.CreateCapsule(
       'playerCapsule',
       { height: CAPSULE_HEIGHT, radius: CAPSULE_RADIUS, tessellation: 12 },
@@ -79,27 +94,27 @@ export class LunarPlayerController {
     this.aggregate = new PhysicsAggregate(
       this.colliderMesh,
       PhysicsShapeType.CAPSULE,
-      { mass: 85, friction: 0.0, restitution: 0.0 },
+      { mass: 78, friction: 0.0, restitution: 0.0 },
       scene,
     );
-    // Lock rotational inertia so the astronaut stays strictly upright on crater slopes
+    // Lock rotational inertia so the robot stays strictly upright on crater slopes
     this.aggregate.body.setMassProperties({ inertia: Vector3.Zero() });
     this.aggregate.body.setAngularDamping(100);
     this.aggregate.body.setLinearDamping(0.08);
     this.aggregate.body.disablePreStep = false;
 
-    // First-person EVA visor camera (controlled via InputManager, not default Babylon keyboard)
+    // First-person Optimus optical sensor camera
     this.camera = new UniversalCamera(
       'playerFpCamera',
       new Vector3(spawnX, spawnY + EYE_OFFSET_Y, spawnZ),
       scene,
     );
-    this.camera.minZ = 0.12;
+    this.camera.minZ = 0.05;
     this.camera.maxZ = 520;
     this.camera.fov = 1.08; // ~62° vertical FOV (balanced for both landscape Desktop and Mobile)
     this.camera.rotation.set(this.pitch, this.yaw, 0);
 
-    // Helmet-mounted EVA LED spotlight for exploring pitch-black lunar craters
+    // Visor-mounted LED spotlight for exploring permanently shadowed ice craters
     this.helmetLamp = new SpotLight(
       'helmetSpotlight',
       new Vector3(0, 0, 0),
@@ -115,6 +130,9 @@ export class LunarPlayerController {
     this.helmetLamp.parent = this.camera;
     this.helmetLamp.position.set(0.18, 0.06, 0.1);
     this.helmetLamp.direction.set(0, -0.04, 1).normalize();
+
+    // First-person Tesla Optimus articulated arms + rotary core drill tool
+    this.optimusRig = new OptimusRig(scene, this.camera);
   }
 
   public getPosition(): Vector3 {
@@ -148,7 +166,7 @@ export class LunarPlayerController {
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
-  public update(input: InputFrame, dtSec: number): void {
+  public update(input: InputFrame, dtSec: number, lowPowerMode = false): void {
     const dt = Math.min(Math.max(dtSec, 0.001), 0.1);
 
     // 1. Apply look rotation (yaw/pitch)
@@ -176,7 +194,7 @@ export class LunarPlayerController {
       }
     }
 
-    // Analytical heightmap floor safety net (guarantees player never falls through streaming chunks)
+    // Analytical heightmap floor safety net (guarantees robot never falls through streaming chunks)
     const analyticalGroundY = sampleLunarHeight(pos.x, pos.z, this.seed);
     const minCenterY = analyticalGroundY + CAPSULE_HEIGHT * 0.5;
     if (pos.y <= minCenterY + 0.16) {
@@ -191,7 +209,7 @@ export class LunarPlayerController {
       this.airborneTime += dt;
     }
 
-    // 3. Horizontal movement relative to camera yaw
+    // 3. Horizontal movement relative to camera yaw (low-power limp mode limits actuators when battery < 8%)
     const sinYaw = Math.sin(this.yaw);
     const cosYaw = Math.cos(this.yaw);
     const forwardX = sinYaw;
@@ -199,7 +217,8 @@ export class LunarPlayerController {
     const rightX = cosYaw;
     const rightZ = -sinYaw;
 
-    const moveSpeed = input.sprint ? SPRINT_SPEED : WALK_SPEED;
+    const powerScale = lowPowerMode ? 0.45 : 1.0;
+    const moveSpeed = (input.sprint && !lowPowerMode ? SPRINT_SPEED : WALK_SPEED) * powerScale;
     const targetVx = (forwardX * input.moveZ + rightX * input.moveX) * moveSpeed;
     const targetVz = (forwardZ * input.moveZ + rightZ * input.moveX) * moveSpeed;
 
@@ -211,14 +230,22 @@ export class LunarPlayerController {
     let nextVz = this.velTmp.z + (targetVz - this.velTmp.z) * blend;
     let nextVy = this.velTmp.y;
 
-    // 4. Lunar Jump & EVA Jetpack boost
-    if (input.jumpJustPressed && this.grounded) {
+    // 4. Lunar Jump & Stabilizer Jetpack boost
+    this.lastJetpackActive = false;
+    if (input.jumpJustPressed && this.grounded && !lowPowerMode) {
       nextVy = LUNAR_JUMP_VELOCITY;
       this.grounded = false;
       this.airborneTime = 0.05;
-    } else if (input.jumpHeld && !this.grounded && this.airborneTime > 0.22 && this.jetpackFuel > 0.5) {
+    } else if (
+      input.jumpHeld &&
+      !this.grounded &&
+      !lowPowerMode &&
+      this.airborneTime > 0.22 &&
+      this.jetpackFuel > 0.5
+    ) {
       nextVy = Math.min(4.8, nextVy + JETPACK_ACCEL * dt);
       this.jetpackFuel = Math.max(0, this.jetpackFuel - JETPACK_BURN_RATE * dt);
+      this.lastJetpackActive = true;
     }
 
     // Safety clamp if body slipped slightly below analytical lunar surface
@@ -230,18 +257,26 @@ export class LunarPlayerController {
     this.velTmp.set(nextVx, nextVy, nextVz);
     this.aggregate.body.setLinearVelocity(this.velTmp);
 
-    // 5. Sync First-Person camera + subtle EVA footstep head-bob
+    // 5. Sync First-Person camera + subtle servo footstep head-bob
     const horizSpeed = Math.hypot(nextVx, nextVz);
     let bobOffsetY = 0;
     if (this.grounded && horizSpeed > 0.4) {
-      this.headBobPhase += dt * (input.sprint ? 7.8 : 5.4);
-      bobOffsetY = Math.sin(this.headBobPhase) * 0.045;
+      this.headBobPhase += dt * (input.sprint && !lowPowerMode ? 7.8 : 5.4);
+      bobOffsetY = Math.sin(this.headBobPhase) * 0.04;
     } else {
       this.headBobPhase = 0;
     }
 
     this.camera.position.set(pos.x, pos.y + EYE_OFFSET_Y + bobOffsetY, pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+
+  public isJetpackActive(): boolean {
+    return this.lastJetpackActive;
+  }
+
+  public updateOptimusRig(state: OptimusRigFrameState): void {
+    this.optimusRig.update(state);
   }
 
   public getSaveState(): {
@@ -289,13 +324,13 @@ export class LunarPlayerController {
   }
 
   public respawnAtLander(): void {
-    const groundY = sampleLunarHeight(-5.8, -5.8, this.seed);
+    const groundY = sampleLunarHeight(DEFAULT_PLAYER_SPAWN.x, DEFAULT_PLAYER_SPAWN.z, this.seed);
     this.restoreState({
-      x: -5.8,
+      x: DEFAULT_PLAYER_SPAWN.x,
       y: groundY + CAPSULE_HEIGHT * 0.5 + 0.35,
-      z: -5.8,
-      yaw: 0.45,
-      pitch: 0.08,
+      z: DEFAULT_PLAYER_SPAWN.z,
+      yaw: DEFAULT_PLAYER_SPAWN.yaw,
+      pitch: DEFAULT_PLAYER_SPAWN.pitch,
       jetpackFuel: 100,
       lampOn: true,
     });
@@ -320,6 +355,7 @@ export class LunarPlayerController {
   }
 
   public dispose(): void {
+    this.optimusRig.dispose();
     this.helmetLamp.dispose();
     this.aggregate.dispose();
     this.colliderMesh.dispose();

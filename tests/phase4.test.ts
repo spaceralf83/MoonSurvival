@@ -42,18 +42,23 @@ describe('Phase 4: Lunar Day/Night Cycle', () => {
     expect(wrapped).toBeCloseTo(0.05, 5);
   });
 
-  it('drops base Solar Array output to 0 kW during lunar night while Batteries sustain the network', () => {
+  it('drops base Solar Array output to 0 kW during lunar night while wired Batteries sustain the network', () => {
     const night = evaluateLunarCycle(0.75);
     const modules = [
-      { id: 's1', kind: 'solar_panel' as const, x: 0, y: 0, z: 0, rotationY: 0 },
-      { id: 'b1', kind: 'battery_bank' as const, x: 3, y: 0, z: 0, rotationY: 0 },
-      { id: 'h1', kind: 'habitat' as const, x: 6, y: 0, z: 0, rotationY: 0 },
+      { id: 's1', kind: 'solar_panel' as const, x: 10, y: 0, z: 0, rotationY: 0 },
+      { id: 'b1', kind: 'battery_bank' as const, x: 14, y: 0, z: 0, rotationY: 0 },
+      { id: 'h1', kind: 'habitat' as const, x: 18, y: 0, z: 0, rotationY: 0 },
+    ];
+    const cables = [
+      { id: 'c1', fromId: 's1', toId: 'b1' },
+      { id: 'c2', fromId: 'b1', toId: 'h1' },
     ];
 
     const nightState = stepBaseSimulation({
       prevStoredEnergy: 50,
       modules,
-      playerX: 6,
+      cables,
+      playerX: 18,
       playerZ: 0,
       dtSec: 2,
       sunlightFactor: night.sunlightFactor,
@@ -65,8 +70,8 @@ describe('Phase 4: Lunar Day/Night Cycle', () => {
   });
 });
 
-describe('Phase 4: Lunar Night Thermal & Rover Cabin Protection', () => {
-  it('plunges lunar surface temperature below -150 °C at night and conserves O2 inside the Rover', () => {
+describe('Phase 4: Lunar Night Thermal & Rover Power Bus Protection', () => {
+  it('plunges lunar surface temperature below -150 °C at night and recharges Optimus inside the Rover', () => {
     expect(computeLunarAmbientTemp(0.2, 1.0)).toBeGreaterThan(80);
     expect(computeLunarAmbientTemp(0.2, 0.0)).toBeLessThan(-150);
 
@@ -83,6 +88,7 @@ describe('Phase 4: Lunar Night Thermal & Rover Cabin Protection', () => {
         lampOn: false,
         isMining: false,
         isSprinting: false,
+        moveSpeed: 3.5,
         sunlightFactor: 0.0,
         inRover: false,
       });
@@ -93,20 +99,20 @@ describe('Phase 4: Lunar Night Thermal & Rover Cabin Protection', () => {
         lampOn: false,
         isMining: false,
         isSprinting: false,
+        moveSpeed: 0,
         sunlightFactor: 0.0,
         inRover: true,
       });
     }
 
     expect(onFoot.ambientTempC).toBeLessThan(-150);
-    expect(inRover.oxygen).toBeGreaterThan(onFoot.oxygen);
     expect(inRover.power).toBeGreaterThan(onFoot.power);
-    expect(inRover.suitTempC).toBeCloseTo(21, 0);
+    expect(inRover.suitTempC).toBeCloseTo(24, 0);
   });
 });
 
-describe('Phase 4: Schema v3 Backward Compatibility', () => {
-  it('upgrades legacy Schema v2 saves cleanly with default Rover spawn and lunarCyclePhase', () => {
+describe('Phase 4: Schema v4 Backward Compatibility', () => {
+  it('upgrades legacy Schema v2 saves cleanly with default Rover spawn, lunarCyclePhase, and empty powerCables', () => {
     const legacyV2 = new TextEncoder().encode(
       JSON.stringify({
         schemaVersion: 2,
@@ -127,5 +133,6 @@ describe('Phase 4: Schema v3 Backward Compatibility', () => {
     expect(upgraded.rover.z).toBe(DEFAULT_ROVER_SPAWN.z);
     expect(upgraded.rover.battery).toBe(100);
     expect(upgraded.placedModules).toHaveLength(1);
+    expect(upgraded.powerCables).toEqual([]);
   });
 });

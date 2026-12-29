@@ -7,7 +7,7 @@ import { createInitialSuitVitals } from '../src/survival/suitSimulation';
 import { evaluateLunarCycle, INITIAL_LUNAR_CYCLE_PHASE } from '../src/world/lunarCycle';
 
 describe('gameStore', () => {
-  it('initializes with lunar gravity and transitions cleanly on boot, survival telemetry, audio, and modals', () => {
+  it('initializes with lunar gravity and transitions cleanly on boot, robot telemetry, cables, audio, and modals', () => {
     const store = createGameStore('medium', 'desktop');
     expect(store.getState().status).toBe('booting');
     expect(store.getState().gravity).toBe(LUNAR_GRAVITY);
@@ -35,20 +35,27 @@ describe('gameStore', () => {
         jetpackFuel: 88,
         lampOn: true,
       },
-      suit: { ...createInitialSuitVitals(), oxygen: 82, power: 76 },
+      suit: { ...createInitialSuitVitals(), power: 76, powerRatePerSec: -1.2 },
       inventory: { ...createDefaultInventory(), ice: 4, ore: 2 },
       targetNode: null,
       isMining: false,
-      base: { ...createEmptyBaseSimState(), totalModules: 2, anyPowered: true },
+      inColdCrater: true,
+      base: { ...createEmptyBaseSimState(), totalModules: 2, totalCables: 1, anyPowered: true },
       buildMode: true,
-      selectedModuleKind: 'habitat',
+      cableMode: true,
+      selectedBuildTier: 2,
+      selectedModuleKind: 'regolith_refinery',
       buildPreview: null,
       targetedModule: null,
+      cableStartNodeId: 'mod_1',
+      cableStartNodeName: 'Solarpaneel-Array',
+      targetedPowerNode: null,
+      cableValidation: null,
       lunarCycle: evaluateLunarCycle(INITIAL_LUNAR_CYCLE_PHASE),
       rover: {
-        x: -4.6,
+        x: -8.4,
         y: 0.9,
-        z: -0.4,
+        z: -1.6,
         speedMs: 8.5,
         speedKmh: 31,
         headingDeg: 45,
@@ -61,10 +68,14 @@ describe('gameStore', () => {
       nearRover: false,
     });
     expect(store.getState().fps).toBe(60);
-    expect(store.getState().suit.oxygen).toBe(82);
+    expect(store.getState().suit.power).toBe(76);
+    expect(store.getState().inColdCrater).toBe(true);
     expect(store.getState().inventory.ice).toBe(4);
     expect(store.getState().base.totalModules).toBe(2);
+    expect(store.getState().base.totalCables).toBe(1);
     expect(store.getState().buildMode).toBe(true);
+    expect(store.getState().cableMode).toBe(true);
+    expect(store.getState().selectedBuildTier).toBe(2);
     expect(store.getState().inRover).toBe(true);
     expect(store.getState().rover.speedKmh).toBe(31);
 

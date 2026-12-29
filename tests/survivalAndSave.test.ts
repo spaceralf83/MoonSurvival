@@ -5,6 +5,7 @@ import {
   BASE_RECIPES,
   canCraftRecipe,
   consumeItem,
+  createDefaultInventory,
   FIELD_RECIPES,
   type InventoryMap,
 } from '../src/survival/inventory';
@@ -20,45 +21,58 @@ import {
   SAVE_SCHEMA_VERSION,
   type MoonSaveData,
 } from '../src/persistence/saveManager';
-import { DEFAULT_WORLD_SEED } from '../src/terrain/lunarHeightmap';
-import { generateChunkResourceNodes } from '../src/world/resourceNodes';
+import { DEFAULT_WORLD_SEED, sampleLunarSurface } from '../src/terrain/lunarHeightmap';
+import { generateChunkResourceNodes, ICE_CRATER_THRESHOLD } from '../src/world/resourceNodes';
 
-describe('EVA Suit Survival Simulation', () => {
-  it('drains O2 and power away from the lander and recharges rapidly on the landing pad or powered habitat', () => {
-    let suit = createInitialSuitVitals();
-    for (let i = 0; i < 40; i++) {
-      suit = stepSuitSimulation(suit, {
+describe('Optimus Robot Energy Survival Simulation', () => {
+  it('never consumes oxygen for the robot, drains proportionally more energy when moving/sprinting/drilling, and recharges at Starship or powered base', () => {
+    let idleRobot = createInitialSuitVitals();
+    let movingRobot = createInitialSuitVitals();
+
+    for (let i = 0; i < 20; i++) {
+      idleRobot = stepSuitSimulation(idleRobot, {
         dtSec: 0.25,
-        distanceToLander: 40,
-        craterDelta: -2.0,
-        lampOn: true,
-        isMining: true,
+        distanceToLander: 45,
+        craterDelta: 0,
+        lampOn: false,
+        isMining: false,
+        isSprinting: false,
+        moveSpeed: 0,
+      });
+      movingRobot = stepSuitSimulation(movingRobot, {
+        dtSec: 0.25,
+        distanceToLander: 45,
+        craterDelta: 0,
+        lampOn: false,
+        isMining: false,
         isSprinting: true,
+        moveSpeed: 6.5,
       });
     }
-    expect(suit.inSupplyZone).toBe(false);
-    expect(suit.oxygen).toBeLessThan(95);
-    expect(suit.power).toBeLessThan(85);
-    expect(suit.ambientTempC).toBeLessThan(-50);
-    expect(suit.suitTempC).toBeCloseTo(21, 0);
 
-    // Standing near a powered & oxygenated base habitat far from the lander recharges vitals too
-    const oxygenBefore = suit.oxygen;
-    const powerBefore = suit.power;
+    // Robot does not breathe oxygen
+    expect(idleRobot.oxygen).toBe(100);
+    expect(movingRobot.oxygen).toBe(100);
+    // Moving & sprinting drains significantly more battery energy than standing still
+    expect(movingRobot.power).toBeLessThan(idleRobot.power - 8);
+    expect(movingRobot.powerRatePerSec).toBeLessThan(idleRobot.powerRatePerSec);
+
+    // Standing near a powered Charging Dock / Base recharges Optimus rapidly
+    const powerBefore = movingRobot.power;
     for (let i = 0; i < 8; i++) {
-      suit = stepSuitSimulation(suit, {
+      movingRobot = stepSuitSimulation(movingRobot, {
         dtSec: 0.25,
         distanceToLander: 85,
         craterDelta: 0,
         lampOn: false,
         isMining: false,
         isSprinting: false,
+        moveSpeed: 0,
         inBaseSupply: true,
       });
     }
-    expect(suit.inSupplyZone).toBe(true);
-    expect(suit.oxygen).toBeGreaterThan(oxygenBefore);
-    expect(suit.power).toBeGreaterThan(powerBefore);
+    expect(movingRobot.inSupplyZone).toBe(true);
+    expect(movingRobot.power).toBeGreaterThan(powerBefore);
   });
 
   it('models extreme lunar surface temperatures between sunlit plains and shadowed crater floors', () => {
@@ -67,65 +81,79 @@ describe('EVA Suit Survival Simulation', () => {
   });
 });
 
-describe('Inventory, Field Synthesis & Base Crafting', () => {
-  it('crafts O2 canisters and battery cells via field recipes and high-efficiency base station recipes', () => {
+describe('Inventory, Field Synthesis & Tier 2 Factory Recipes', () => {
+  it('crafts battery cells, titanium alloys, and electronics via field and Tier 2 factory recipes', () => {
     let inv: InventoryMap = {
+      ...createDefaultInventory(),
       regolith: 0,
       ice: 0,
       ore: 0,
-      o2_canister: 1,
+      alloy: 0,
+      components: 0,
       battery_cell: 1,
+      o2_canister: 0,
     };
-    const o2Recipe = FIELD_RECIPES.find((r) => r.id === 'craft_o2')!;
     const batRecipe = FIELD_RECIPES.find((r) => r.id === 'craft_battery')!;
-    const baseO2 = BASE_RECIPES.find((r) => r.id === 'base_o2_efficient')!;
+    const alloyRecipe = BASE_RECIPES.find((r) => r.id === 'refine_alloy')!;
+    const compRecipe = BASE_RECIPES.find((r) => r.id === 'fabricate_components')!;
 
-    expect(canCraftRecipe(inv, o2Recipe)).toBe(false);
-    inv = addItem(inv, 'ice', 3);
-    expect(canCraftRecipe(inv, o2Recipe)).toBe(true);
+    expect(canCraftRecipe(inv, batRecipe)).toBe(false);
+    inv = addItem(inv, 'ore', 5);
+    inv = addItem(inv, 'regolith', 2);
 
-    const afterO2 = applyRecipe(inv, o2Recipe)!;
-    expect(afterO2.ice).toBe(1);
-    expect(afterO2.o2_canister).toBe(2);
-
-    // Base Crafting Station converts the last 1x ice into a full O2 canister
-    const afterBaseO2 = applyRecipe(afterO2, baseO2)!;
-    expect(afterBaseO2.ice).toBe(0);
-    expect(afterBaseO2.o2_canister).toBe(3);
-
-    inv = addItem(afterBaseO2, 'ore', 2);
-    inv = addItem(inv, 'regolith', 1);
     const afterBat = applyRecipe(inv, batRecipe)!;
-    expect(afterBat.ore).toBe(0);
-    expect(afterBat.regolith).toBe(0);
     expect(afterBat.battery_cell).toBe(2);
 
-    const afterUse = consumeItem(afterBat, 'o2_canister', 1)!;
-    expect(afterUse.o2_canister).toBe(2);
+    // Smelt Titanium Alloy in Refinery
+    const afterAlloy = applyRecipe(afterBat, alloyRecipe)!;
+    expect(afterAlloy.alloy).toBe(2);
+
+    // Fabricate Electronics in Component Factory
+    const afterComp = applyRecipe(afterAlloy, compRecipe)!;
+    expect(afterComp.components).toBe(2);
+
+    const afterUse = consumeItem(afterComp, 'battery_cell', 1)!;
+    expect(afterUse.battery_cell).toBe(1);
   });
 });
 
-describe('Deterministic Resource Nodes', () => {
-  it('generates identical nodes for the same seed and includes starter veins near the lander', () => {
+describe('Sparse Geologically Realistic Resource Nodes', () => {
+  it('generates deterministic sparse veins and places Water Ice strictly inside deep sheltered craters', () => {
     const a = generateChunkResourceNodes(0, 0, DEFAULT_WORLD_SEED);
     const b = generateChunkResourceNodes(0, 0, DEFAULT_WORLD_SEED);
     expect(a).toEqual(b);
     expect(a.some((n) => n.id === 'starter:regolith:0')).toBe(true);
 
-    const south = generateChunkResourceNodes(0, -1, DEFAULT_WORLD_SEED);
-    expect(south.some((n) => n.id === 'starter:ice:2')).toBe(true);
-
-    const west = generateChunkResourceNodes(-1, 0, DEFAULT_WORLD_SEED);
-    expect(west.some((n) => n.id === 'starter:ore:1')).toBe(true);
+    // Verify across a 7x7 grid of chunks that Water Ice ONLY appears in deep sheltered craters
+    let iceCount = 0;
+    let totalProcedural = 0;
+    for (let cx = -3; cx <= 3; cx++) {
+      for (let cz = -3; cz <= 3; cz++) {
+        const nodes = generateChunkResourceNodes(cx, cz, DEFAULT_WORLD_SEED);
+        const procedural = nodes.filter((n) => !n.id.startsWith('starter:'));
+        expect(procedural.length).toBeLessThanOrEqual(2);
+        totalProcedural += procedural.length;
+        for (const node of nodes) {
+          if (node.kind === 'ice') {
+            iceCount += 1;
+            const surf = sampleLunarSurface(node.x, node.z, DEFAULT_WORLD_SEED);
+            expect(surf.craterDelta).toBeLessThanOrEqual(ICE_CRATER_THRESHOLD);
+          }
+        }
+      }
+    }
+    expect(iceCount).toBeGreaterThan(0);
+    // Sparse distribution: average < 2 nodes per chunk across 49 chunks
+    expect(totalProcedural).toBeLessThan(49 * 2);
   });
 });
 
-describe('.moonsave Schema v2 Compression & Backward Compatibility', () => {
-  it('round-trips a full v2 MoonSaveData snapshot with placed base modules through gzip encoding', () => {
+describe('.moonsave Schema v4 Compression & Backward Compatibility', () => {
+  it('round-trips a full v4 MoonSaveData snapshot with placed modules and power cables through gzip encoding', () => {
     const snapshot: MoonSaveData = {
       schemaVersion: SAVE_SCHEMA_VERSION,
       slotId: AUTOSAVE_SLOT_ID,
-      saveName: 'Test-Mission',
+      saveName: 'Starship-Mission',
       worldSeed: DEFAULT_WORLD_SEED,
       savedAt: 1767000000000,
       playTimeSec: 412,
@@ -139,23 +167,26 @@ describe('.moonsave Schema v2 Compression & Backward Compatibility', () => {
         lampOn: false,
       },
       suit: {
-        oxygen: 68.5,
+        oxygen: 100,
         power: 54.2,
-        suitTempC: 21.0,
+        suitTempC: 24.0,
         health: 96,
       },
       inventory: {
         regolith: 9,
         ice: 5,
         ore: 4,
-        o2_canister: 2,
-        battery_cell: 1,
+        alloy: 3,
+        components: 2,
+        o2_canister: 0,
+        battery_cell: 2,
       },
       depletedNodeIds: ['starter:regolith:0', '0:0:2'],
       placedModules: [
         { id: 'mod_1', kind: 'solar_panel', x: 10.5, y: 0.2, z: 8.0, rotationY: 0.78 },
-        { id: 'mod_2', kind: 'habitat', x: 14.0, y: 0.2, z: 12.0, rotationY: 0 },
+        { id: 'mod_2', kind: 'battery_bank', x: 14.0, y: 0.2, z: 12.0, rotationY: 0 },
       ],
+      powerCables: [{ id: 'cab_1', fromId: 'mod_1', toId: 'mod_2' }],
       baseStoredEnergy: 42.5,
       lunarCyclePhase: 0.42,
       rover: {
@@ -176,7 +207,7 @@ describe('.moonsave Schema v2 Compression & Backward Compatibility', () => {
     expect(restored).toEqual(snapshot);
   });
 
-  it('upgrades legacy Schema v1 saves cleanly with empty placedModules', () => {
+  it('upgrades legacy Schema v1 saves cleanly with empty placedModules and powerCables', () => {
     const legacyV1 = new TextEncoder().encode(
       JSON.stringify({
         schemaVersion: 1,
@@ -184,15 +215,18 @@ describe('.moonsave Schema v2 Compression & Backward Compatibility', () => {
         player: { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, jetpackFuel: 90, lampOn: true },
         suit: { oxygen: 80, power: 80, suitTempC: 21, health: 100 },
         inventory: { regolith: 3, ice: 1, ore: 2, o2_canister: 1, battery_cell: 1 },
-        depletedNodeIds: ['starter:ice:2'],
+        depletedNodeIds: ['starter:regolith:0'],
       }),
     );
 
     const upgraded = decodeMoonSave(legacyV1);
     expect(upgraded.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(upgraded.placedModules).toEqual([]);
+    expect(upgraded.powerCables).toEqual([]);
     expect(upgraded.baseStoredEnergy).toBe(0);
-    expect(upgraded.depletedNodeIds).toEqual(['starter:ice:2']);
+    expect(upgraded.inventory.alloy).toBe(0);
+    expect(upgraded.inventory.components).toBe(0);
+    expect(upgraded.depletedNodeIds).toEqual(['starter:regolith:0']);
   });
 
   it('rejects unsupported save schema versions', () => {

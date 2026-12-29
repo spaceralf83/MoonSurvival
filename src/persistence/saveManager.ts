@@ -4,10 +4,12 @@ import { DEFAULT_WORLD_SEED } from '../terrain/lunarHeightmap';
 import { createDefaultInventory, sanitizeInventory, type InventoryMap } from '../survival/inventory';
 import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
 import { MODULE_CATALOG, type ModuleKind, type PlacedModuleRecord } from '../building/baseCatalog';
+import type { PowerCableRecord } from '../building/baseSimulation';
 import { INITIAL_LUNAR_CYCLE_PHASE } from '../world/lunarCycle';
 import { DEFAULT_ROVER_SPAWN, type SavedRoverState } from '../vehicle/LunarRoverController';
+import { DEFAULT_PLAYER_SPAWN } from '../player/LunarPlayerController';
 
-export const SAVE_SCHEMA_VERSION = 3;
+export const SAVE_SCHEMA_VERSION = 4;
 const DB_NAME = 'moonsurvival-db';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
@@ -37,6 +39,8 @@ export interface MoonSaveData {
   depletedNodeIds: string[];
   /** Placed lunar base modules persisted in Schema v2+ (empty array for v1 imports). */
   placedModules: PlacedModuleRecord[];
+  /** Explicit player-drawn power cables persisted in Schema v4+ (empty array for v1-v3 imports). */
+  powerCables: PowerCableRecord[];
   /** Total stored battery energy across placed base networks. */
   baseStoredEnergy: number;
   /** Normalized lunar day/night cycle phase in [0, 1) persisted in Schema v3+. */
@@ -93,8 +97,26 @@ function sanitizePlacedModules(raw: unknown): PlacedModuleRecord[] {
   return valid;
 }
 
+function sanitizePowerCables(raw: unknown): PowerCableRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: PowerCableRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.fromId !== 'string' || !rec.fromId || rec.fromId.length > 64) continue;
+    if (typeof rec.toId !== 'string' || !rec.toId || rec.toId.length > 64) continue;
+    if (rec.fromId === rec.toId) continue;
+    const id =
+      typeof rec.id === 'string' && rec.id && rec.id.length <= 64
+        ? rec.id
+        : `cab_${valid.length + 1}`;
+    valid.push({ id, fromId: rec.fromId, toId: rec.toId });
+  }
+  return valid;
+}
+
 /**
- * Validates and normalizes untrusted JSON (Schema v1 or v2) into a safe MoonSaveData snapshot.
+ * Validates and normalizes untrusted JSON (Schema v1, v2, v3, or v4) into a safe MoonSaveData snapshot.
  */
 export function validateMoonSaveData(raw: unknown): MoonSaveData {
   if (!raw || typeof raw !== 'object') {
@@ -135,16 +157,16 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
     savedAt: typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) ? obj.savedAt : Date.now(),
     playTimeSec: clampNum(obj.playTimeSec, 0, 0, 1e9),
     player: {
-      x: clampNum(rawPlayer.x, -5.8, -1e6, 1e6),
+      x: clampNum(rawPlayer.x, DEFAULT_PLAYER_SPAWN.x, -1e6, 1e6),
       y: clampNum(rawPlayer.y, 1.5, -500, 5000),
-      z: clampNum(rawPlayer.z, -5.8, -1e6, 1e6),
-      yaw: clampNum(rawPlayer.yaw, 0.45, -1e4, 1e4),
-      pitch: clampNum(rawPlayer.pitch, 0.08, -1.5, 1.5),
+      z: clampNum(rawPlayer.z, DEFAULT_PLAYER_SPAWN.z, -1e6, 1e6),
+      yaw: clampNum(rawPlayer.yaw, DEFAULT_PLAYER_SPAWN.yaw, -1e4, 1e4),
+      pitch: clampNum(rawPlayer.pitch, DEFAULT_PLAYER_SPAWN.pitch, -1.5, 1.5),
       jetpackFuel: clampNum(rawPlayer.jetpackFuel, 100, 0, 100),
       lampOn: typeof rawPlayer.lampOn === 'boolean' ? rawPlayer.lampOn : true,
     },
     suit: {
-      oxygen: clampNum(rawSuit.oxygen, defaultSuit.oxygen, 0, 100),
+      oxygen: 100,
       power: clampNum(rawSuit.power, defaultSuit.power, 0, 100),
       suitTempC: clampNum(rawSuit.suitTempC, defaultSuit.suitTempC, -200, 200),
       health: clampNum(rawSuit.health, defaultSuit.health, 0, 100),
@@ -154,6 +176,7 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       : createDefaultInventory(),
     depletedNodeIds,
     placedModules: sanitizePlacedModules(obj.placedModules),
+    powerCables: sanitizePowerCables(obj.powerCables),
     baseStoredEnergy: clampNum(obj.baseStoredEnergy, 0, 0, 1e7),
     lunarCyclePhase: rawPhase,
     rover: {

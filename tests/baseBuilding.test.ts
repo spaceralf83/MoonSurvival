@@ -2,15 +2,21 @@ import { describe, expect, it } from 'vitest';
 import {
   canAffordModule,
   deductModuleCost,
+  MODULES_BY_TIER,
   refundModuleCost,
   type PlacedModuleRecord,
 } from '../src/building/baseCatalog';
 import { computeBuildPlacement } from '../src/building/snapping';
-import { stepBaseSimulation } from '../src/building/baseSimulation';
+import {
+  stepBaseSimulation,
+  validatePowerCableConnection,
+  type PowerCableRecord,
+} from '../src/building/baseSimulation';
 import { createDefaultInventory } from '../src/survival/inventory';
+import { STARSHIP_NODE_ID } from '../src/world/StarshipBase';
 
-describe('Modular Base Building & Snapping', () => {
-  it('magnetically snaps an Airlock flush onto a Habitat port and blocks overlapping placements', () => {
+describe('Modular Base Building, Starship Clearance & Tech Tiers', () => {
+  it('magnetically snaps an Airlock flush onto a Habitat port and protects the Starship landing apron', () => {
     const habitat: PlacedModuleRecord = {
       id: 'hab-1',
       kind: 'habitat',
@@ -20,7 +26,6 @@ describe('Modular Base Building & Snapping', () => {
       rotationY: 0,
     };
 
-    // Aim just north of the habitat's +Z socket (15, 12.2) -> Airlock (dz=1.3) snaps centered at z=13.5!
     const snapped = computeBuildPlacement({
       kind: 'airlock',
       aimX: 15.4,
@@ -37,22 +42,34 @@ describe('Modular Base Building & Snapping', () => {
     expect(snapped.z).toBeCloseTo(13.5, 1);
     expect(snapped.valid).toBe(true);
 
-    // Aiming directly on top of the landing pad (0, 0) must be rejected
-    const onPad = computeBuildPlacement({
+    // Aiming directly on top of the landed SpaceX Starship (0, 0) must be rejected
+    const onStarship = computeBuildPlacement({
       kind: 'solar_panel',
-      aimX: 0.5,
-      aimZ: 0.5,
-      playerX: -8,
-      playerZ: -8,
+      aimX: 1.5,
+      aimZ: 1.5,
+      playerX: -10,
+      playerZ: -10,
       manualRotationY: 0,
       placedModules: [],
       canAfford: true,
     });
-    expect(onPad.valid).toBe(false);
-    expect(onPad.reason).toContain('Landepad');
+    expect(onStarship.valid).toBe(false);
+    expect(onStarship.reason).toContain('Starship');
   });
 
-  it('deducts and refunds 100% of module resource costs cleanly', () => {
+  it('deducts and refunds 100% of module resource costs and organizes modules into 3 Tech Tiers', () => {
+    expect(MODULES_BY_TIER[1]).toContain('solar_panel');
+    expect(MODULES_BY_TIER[1]).toContain('battery_bank');
+    expect(MODULES_BY_TIER[1]).toContain('power_pylon');
+    expect(MODULES_BY_TIER[1]).toContain('charging_dock');
+    expect(MODULES_BY_TIER[2]).toContain('regolith_refinery');
+    expect(MODULES_BY_TIER[2]).toContain('crafting_station');
+    expect(MODULES_BY_TIER[2]).toContain('ice_extractor');
+    expect(MODULES_BY_TIER[3]).toContain('habitat');
+    expect(MODULES_BY_TIER[3]).toContain('hab_dome');
+    expect(MODULES_BY_TIER[3]).toContain('hydroponics_bay');
+    expect(MODULES_BY_TIER[3]).toContain('med_research_lab');
+
     const start = createDefaultInventory();
     expect(canAffordModule(start, 'solar_panel')).toBe(true);
 
@@ -65,39 +82,66 @@ describe('Modular Base Building & Snapping', () => {
   });
 });
 
-describe('Local Base Power & Oxygen Network Simulation', () => {
-  it('links nearby modules via BFS, charges batteries, powers O2/Habitats, and unlocks Crafting Station', () => {
+describe('Explicit Power Cable Grid & Tech-Tier Unlocks', () => {
+  it('requires explicit power cables between Solar, Batteries, Factories, and Habitats', () => {
     const modules: PlacedModuleRecord[] = [
       { id: 'sol-1', kind: 'solar_panel', x: 12, y: 0, z: 10, rotationY: 0 },
       { id: 'bat-1', kind: 'battery_bank', x: 16, y: 0, z: 10, rotationY: 0 },
+      { id: 'ref-1', kind: 'regolith_refinery', x: 12, y: 0, z: 15, rotationY: 0 },
       { id: 'o2-1', kind: 'o2_generator', x: 18, y: 0, z: 13, rotationY: 0 },
       { id: 'hab-1', kind: 'habitat', x: 15, y: 0, z: 16, rotationY: 0 },
-      { id: 'fab-1', kind: 'crafting_station', x: 12, y: 0, z: 15, rotationY: 0 },
     ];
 
-    // Solar (+6.5 kW) vs Demand (O2 2.5 + Hab 2.0 + Fab 1.0 = 5.5 kW) -> +1.0 kW surplus charges battery!
-    const step1 = stepBaseSimulation({
+    // Without cables, modules stay isolated & unpowered even though they are nearby!
+    const unwired = stepBaseSimulation({
       prevStoredEnergy: 0,
       modules,
+      cables: [],
+      playerX: 15,
+      playerZ: 15.5,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(unwired.networks).toHaveLength(5);
+    expect(unwired.poweredModuleIds).not.toContain('hab-1');
+    expect(unwired.poweredModuleIds).not.toContain('ref-1');
+    expect(unwired.playerInBaseSupply).toBe(false);
+    expect(unwired.nearRefinery).toBe(false);
+
+    // Draw explicit power cables linking Solar -> Battery -> Refinery -> O2 -> Habitat
+    const cables: PowerCableRecord[] = [
+      { id: 'c1', fromId: 'sol-1', toId: 'bat-1' },
+      { id: 'c2', fromId: 'bat-1', toId: 'ref-1' },
+      { id: 'c3', fromId: 'bat-1', toId: 'o2-1' },
+      { id: 'c4', fromId: 'o2-1', toId: 'hab-1' },
+    ];
+
+    const wired = stepBaseSimulation({
+      prevStoredEnergy: 20,
+      modules,
+      cables,
       playerX: 14,
       playerZ: 15.5,
       dtSec: 0.5,
       sunlightFactor: 1.0,
     });
 
-    expect(step1.networks).toHaveLength(1);
-    expect(step1.totalPowerGenKw).toBeCloseTo(6.5, 1);
-    expect(step1.totalPowerDemandKw).toBeCloseTo(5.5, 1);
-    expect(step1.storedEnergy).toBeGreaterThan(0);
-    expect(step1.anyPowered).toBe(true);
-    expect(step1.anyOxygenated).toBe(true);
-    expect(step1.playerInBaseSupply).toBe(true);
-    expect(step1.nearCraftingStation).toBe(true);
+    expect(wired.networks).toHaveLength(1);
+    expect(wired.totalCables).toBe(4);
+    expect(wired.anyPowered).toBe(true);
+    expect(wired.anyOxygenated).toBe(true);
+    expect(wired.poweredModuleIds).toContain('hab-1');
+    expect(wired.poweredModuleIds).toContain('ref-1');
+    expect(wired.playerInBaseSupply).toBe(true);
+    expect(wired.nearRefinery).toBe(true);
+    expect(wired.readySettlerCapacity).toBe(4);
+    expect(wired.unlockedTechTier).toBe(3);
 
-    // Simulate lunar night (sunlightFactor = 0): battery energy keeps base running until depleted!
+    // Simulate lunar night (sunlightFactor = 0): Battery energy sustains the wired grid!
     const nightStep = stepBaseSimulation({
       prevStoredEnergy: 40,
       modules,
+      cables,
       playerX: 14,
       playerZ: 15.5,
       dtSec: 0.5,
@@ -107,21 +151,55 @@ describe('Local Base Power & Oxygen Network Simulation', () => {
     expect(nightStep.storedEnergy).toBeLessThan(40);
   });
 
-  it('isolates disconnected outposts beyond conduit range into separate networks', () => {
+  it('unlocks Tech Tier 2 when Tier 1 Solar + Battery are wired, and validates max cable length', () => {
     const modules: PlacedModuleRecord[] = [
-      { id: 'sol-near', kind: 'solar_panel', x: 12, y: 0, z: 10, rotationY: 0 },
-      { id: 'hab-far', kind: 'habitat', x: 80, y: 0, z: 80, rotationY: 0 },
+      { id: 'sol-1', kind: 'solar_panel', x: 10, y: 0, z: 10, rotationY: 0 },
+      { id: 'bat-1', kind: 'battery_bank', x: 15, y: 0, z: 10, rotationY: 0 },
+      { id: 'far-1', kind: 'charging_dock', x: 60, y: 0, z: 10, rotationY: 0 },
     ];
 
-    const sim = stepBaseSimulation({
+    // Unwired Tier 1 stays at Tier 1
+    const tier1 = stepBaseSimulation({
       prevStoredEnergy: 0,
-      modules,
-      playerX: 80,
-      playerZ: 80,
-      dtSec: 0.2,
+      modules: modules.slice(0, 2),
+      cables: [],
+      playerX: 10,
+      playerZ: 10,
+      dtSec: 0.5,
+      sunlightFactor: 1,
     });
+    expect(tier1.unlockedTechTier).toBe(1);
 
-    expect(sim.networks).toHaveLength(2);
-    expect(sim.playerInBaseSupply).toBe(false);
+    // Wired Solar + Battery unlocks Tier 2 (Factories)!
+    const tier2 = stepBaseSimulation({
+      prevStoredEnergy: 0,
+      modules: modules.slice(0, 2),
+      cables: [{ id: 'c1', fromId: 'sol-1', toId: 'bat-1' }],
+      playerX: 15,
+      playerZ: 10,
+      dtSec: 0.5,
+      sunlightFactor: 1,
+    });
+    expect(tier2.unlockedTechTier).toBe(2);
+    expect(tier2.playerInBaseSupply).toBe(true);
+
+    // Cable directly from Starship power terminal is valid when within 26 m
+    const toStarship = validatePowerCableConnection({
+      fromId: STARSHIP_NODE_ID,
+      toId: 'sol-1',
+      modules,
+      existingCables: [],
+    });
+    expect(toStarship.valid).toBe(true);
+
+    // Exceeding 26 m span must be rejected with hint to use Power Pylons
+    const tooFar = validatePowerCableConnection({
+      fromId: 'bat-1',
+      toId: 'far-1',
+      modules,
+      existingCables: [],
+    });
+    expect(tooFar.valid).toBe(false);
+    expect(tooFar.reason).toContain('Strommast');
   });
 });

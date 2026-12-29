@@ -1,5 +1,5 @@
 import { useStore } from '../state/useStore';
-import type { ModuleKind } from '../building/baseCatalog';
+import type { ModuleKind, TechTier } from '../building/baseCatalog';
 import type { FieldRecipe } from '../survival/inventory';
 import { BuildBar } from './BuildBar';
 import { HudOverlay } from './HudOverlay';
@@ -15,7 +15,12 @@ interface AppProps {
   onToggleRoverHeadlights: () => void;
   onAdvanceLunarTime: (phaseDelta: number) => void;
   onToggleBuildMode: () => void;
+  onToggleCableMode: () => void;
+  onSelectBuildTier: (tier: TechTier) => void;
   onSelectModuleKind: (kind: ModuleKind) => void;
+  onTriggerCableAction: () => void;
+  onDisconnectCables: () => void;
+  onCancelCable: () => void;
   onRotateBuild: () => void;
   onPlaceBuild: () => void;
   onDismantleBuild: () => void;
@@ -40,7 +45,12 @@ export function App({
   onToggleRoverHeadlights,
   onAdvanceLunarTime,
   onToggleBuildMode,
+  onToggleCableMode,
+  onSelectBuildTier,
   onSelectModuleKind,
+  onTriggerCableAction,
+  onDisconnectCables,
+  onCancelCable,
   onRotateBuild,
   onPlaceBuild,
   onDismantleBuild,
@@ -69,7 +79,7 @@ export function App({
             MoonSurvival
           </p>
           <p class="mt-1 text-xs text-slate-400">
-            Lade Mondoberfläche, Rover, Basisnetz & Havok 1/6 g Physik…
+            Lade SpaceX Starship, Optimus-Einheit, Mondoberfläche & Havok 1/6 g Physik…
           </p>
         </div>
       )}
@@ -102,11 +112,17 @@ export function App({
         onToggleRover={onToggleRover}
         onToggleRoverHeadlights={onToggleRoverHeadlights}
         onToggleBuildMode={onToggleBuildMode}
+        onToggleCableMode={onToggleCableMode}
         onToggleInspector={onToggleInspector}
         onEmergencyRescue={onEmergencyRescue}
       />
       <BuildBar
+        onSelectTier={onSelectBuildTier}
         onSelectModule={onSelectModuleKind}
+        onToggleCableMode={onToggleCableMode}
+        onTriggerCableAction={onTriggerCableAction}
+        onDisconnectCables={onDisconnectCables}
+        onCancelCable={onCancelCable}
         onRotate={onRotateBuild}
         onPlace={onPlaceBuild}
         onDismantle={onDismantleBuild}

@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import './index.css';
 
-import type { ModuleKind } from './building/baseCatalog';
+import type { ModuleKind, TechTier } from './building/baseCatalog';
 import { configureBabylonOffline } from './config/babylonOffline';
 import { applyQualityScaling, createLunarEngine } from './engine/createEngine';
 import { createMoonScene, type MoonSceneController } from './engine/MoonScene';
@@ -86,14 +86,47 @@ function handleAdvanceLunarTime(phaseDelta: number) {
 
 function handleToggleBuildMode() {
   if (!sceneController) return;
-  const next = !gameStore.getState().buildMode;
+  const st = gameStore.getState();
+  const next = !(st.buildMode || st.cableMode);
   sceneController.setBuildMode(next);
+  syncTelemetryNow();
+}
+
+function handleToggleCableMode() {
+  if (!sceneController) return;
+  const next = !gameStore.getState().cableMode;
+  sceneController.setCableMode(next);
+  syncTelemetryNow();
+}
+
+function handleSelectBuildTier(tier: TechTier) {
+  if (!sceneController) return;
+  sceneController.selectBuildTier(tier);
   syncTelemetryNow();
 }
 
 function handleSelectModuleKind(kind: ModuleKind) {
   if (!sceneController) return;
   sceneController.selectModuleKind(kind);
+  syncTelemetryNow();
+}
+
+function handleTriggerCableAction() {
+  if (sceneController?.triggerCableAction()) {
+    syncTelemetryNow();
+    void persistSave(true);
+  }
+}
+
+function handleDisconnectCables() {
+  if (sceneController?.disconnectTargetedCables()) {
+    syncTelemetryNow();
+    void persistSave(true);
+  }
+}
+
+function handleCancelCable() {
+  sceneController?.cancelCableStart();
   syncTelemetryNow();
 }
 
@@ -204,7 +237,12 @@ if (hudRoot) {
       onToggleRoverHeadlights={handleToggleRoverHeadlights}
       onAdvanceLunarTime={handleAdvanceLunarTime}
       onToggleBuildMode={handleToggleBuildMode}
+      onToggleCableMode={handleToggleCableMode}
+      onSelectBuildTier={handleSelectBuildTier}
       onSelectModuleKind={handleSelectModuleKind}
+      onTriggerCableAction={handleTriggerCableAction}
+      onDisconnectCables={handleDisconnectCables}
+      onCancelCable={handleCancelCable}
       onRotateBuild={handleRotateBuild}
       onPlaceBuild={handlePlaceBuild}
       onDismantleBuild={handleDismantleBuild}

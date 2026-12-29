@@ -98,7 +98,7 @@ export function SettingsPanel({
         <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
           <div class="flex items-center justify-between text-xs">
             <span class="font-medium uppercase tracking-wider text-slate-300">
-              Offline-Spielstand (v3)
+              Offline-Spielstand (v4)
             </span>
             <span class="font-mono text-[11px] text-sky-300">{savedLabel}</span>
           </div>

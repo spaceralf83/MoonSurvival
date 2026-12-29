@@ -1,6 +1,6 @@
 import type { Scene } from '@babylonjs/core/scene';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
@@ -12,9 +12,9 @@ import { chunkKey, worldToChunkCoord } from '../terrain/TerrainChunkManager';
 import { generateChunkResourceNodes, type ResourceNodeSpec } from './resourceNodes';
 
 const RESOURCE_CHUNK_RADIUS = 2;
-const MAX_MINE_DISTANCE = 7.5;
+const MAX_MINE_DISTANCE = 4.6; // Physical rotary core drill contact reach
 const TARGET_HIT_RADIUS = 1.15;
-const MINING_DPS = 62; // ~1.5-2.0 s to harvest a vein
+const MINING_DPS = 62; // ~1.6-2.0 s to drill through a vein
 
 export interface TargetedResourceNode {
   id: string;
@@ -38,8 +38,9 @@ interface ActiveResourceNode {
 }
 
 /**
- * Streams 3D lunar resource veins around the player, handles fast ray-sphere targeting,
- * renders the glowing EVA mining laser beam, and tracks depleted node IDs for tiny delta saves.
+ * Streams 3D lunar resource veins around the Optimus robot, handles close-range drill targeting,
+ * renders mechanical rotary drill impact sparks & rock/ice debris chips (no laser beam),
+ * and tracks depleted node IDs for tiny delta saves.
  */
 export class ResourceNodeManager {
   private readonly scene: Scene;
@@ -51,13 +52,13 @@ export class ResourceNodeManager {
   private readonly regolithMat: PBRMaterial;
   private readonly iceMat: PBRMaterial;
   private readonly oreMat: PBRMaterial;
-  private readonly beamMesh: Mesh;
+  private readonly debrisChips: Mesh[] = [];
   private readonly sparkMesh: Mesh;
-  private readonly beamMat: StandardMaterial;
+  private readonly sparkMat: StandardMaterial;
 
   private centerCx = Number.NaN;
   private centerCz = Number.NaN;
-  private beamPulse = 0;
+  private drillEffectPhase = 0;
 
   constructor(scene: Scene, seed: number = DEFAULT_WORLD_SEED, initialDepletedIds: string[] = []) {
     this.scene = scene;
@@ -85,29 +86,32 @@ export class ResourceNodeManager {
     this.oreMat.metallic = 0.78;
     this.oreMat.roughness = 0.35;
 
-    // EVA Mining Laser Beam (unit height cylinder stretched between tool origin and hit point)
-    this.beamMat = new StandardMaterial('miningBeamMat', scene);
-    this.beamMat.emissiveColor = new Color3(0.25, 0.85, 1.0);
-    this.beamMat.disableLighting = true;
-    this.beamMat.alpha = 0.88;
-
-    this.beamMesh = MeshBuilder.CreateCylinder(
-      'evaMiningBeam',
-      { height: 1, diameter: 0.045, tessellation: 8 },
-      scene,
-    );
-    this.beamMesh.material = this.beamMat;
-    this.beamMesh.isPickable = false;
-    this.beamMesh.isVisible = false;
+    // Mechanical rotary drill contact sparks + ejected mineral rock/ice chips (no laser beam!)
+    this.sparkMat = new StandardMaterial('drillSparkMat', scene);
+    this.sparkMat.emissiveColor = new Color3(1.0, 0.72, 0.25);
+    this.sparkMat.disableLighting = true;
+    this.sparkMat.alpha = 0.9;
 
     this.sparkMesh = MeshBuilder.CreateSphere(
-      'evaMiningSpark',
-      { diameter: 0.24, segments: 8 },
+      'drillContactSpark',
+      { diameter: 0.18, segments: 8 },
       scene,
     );
-    this.sparkMesh.material = this.beamMat;
+    this.sparkMesh.material = this.sparkMat;
     this.sparkMesh.isPickable = false;
     this.sparkMesh.isVisible = false;
+
+    for (let i = 0; i < 6; i++) {
+      const chip = MeshBuilder.CreatePolyhedron(
+        `drillDebrisChip_${i}`,
+        { type: 1, size: 0.075 },
+        scene,
+      );
+      chip.material = this.regolithMat;
+      chip.isPickable = false;
+      chip.isVisible = false;
+      this.debrisChips.push(chip);
+    }
   }
 
   private createNodeMesh(spec: ResourceNodeSpec): Mesh {
@@ -231,67 +235,82 @@ export class ResourceNodeManager {
     };
   }
 
+  private hideDrillEffects(): void {
+    this.sparkMesh.isVisible = false;
+    for (const chip of this.debrisChips) {
+      chip.isVisible = false;
+    }
+  }
+
   /**
-   * Applies mining laser damage to the targeted node and updates the 3D beam visual.
+   * Applies mechanical rotary drill damage to the targeted deposit and animates
+   * contact sparks and flying mineral/ice debris chips right at the boring point (no laser beam).
    * Returns a HarvestEvent when the vein breaks apart completely.
    */
   public updateMining(
     isMining: boolean,
     target: TargetedResourceNode | null,
-    beamOrigin: Vector3,
+    _drillOrigin: Vector3,
     dtSec: number,
   ): HarvestEvent | null {
     if (!isMining || !target) {
-      this.beamMesh.isVisible = false;
-      this.sparkMesh.isVisible = false;
+      this.hideDrillEffects();
       return null;
     }
 
     const active = this.activeNodes.get(target.id);
     if (!active) {
-      this.beamMesh.isVisible = false;
-      this.sparkMesh.isVisible = false;
+      this.hideDrillEffects();
       return null;
     }
 
-    // Position and orient glowing laser beam from right-hand EVA tool to target vein
     const hitPoint = active.mesh.position;
-    const diff = hitPoint.subtract(beamOrigin);
-    const length = diff.length();
-    if (length > 0.1) {
-      this.beamPulse += dtSec * 28;
-      const pulseScale = 0.85 + Math.sin(this.beamPulse) * 0.25;
+    this.drillEffectPhase += dtSec * 32;
 
-      this.beamMesh.isVisible = true;
-      this.beamMesh.position.copyFrom(beamOrigin).addInPlace(hitPoint).scaleInPlace(0.5);
-      this.beamMesh.scaling.set(pulseScale, length, pulseScale);
+    // Small mechanical friction flash at drill contact point
+    this.sparkMesh.isVisible = true;
+    this.sparkMesh.position.set(
+      hitPoint.x + Math.sin(this.drillEffectPhase * 1.9) * 0.08,
+      hitPoint.y + Math.cos(this.drillEffectPhase * 2.3) * 0.08,
+      hitPoint.z + Math.sin(this.drillEffectPhase * 1.3) * 0.08,
+    );
+    this.sparkMesh.scaling.setAll(0.45 + Math.abs(Math.sin(this.drillEffectPhase * 1.7)) * 0.55);
 
-      const dir = diff.scale(1 / length);
-      const up = Vector3.Up();
-      const dot = Vector3.Dot(up, dir);
-      if (Math.abs(dot) > 0.999) {
-        this.beamMesh.rotationQuaternion = Quaternion.Identity();
-      } else {
-        const axis = Vector3.Cross(up, dir).normalize();
-        const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
-        this.beamMesh.rotationQuaternion = Quaternion.RotationAxis(axis, angle);
-      }
+    const chipMat =
+      active.spec.kind === 'ice'
+        ? this.iceMat
+        : active.spec.kind === 'ore'
+          ? this.oreMat
+          : this.regolithMat;
 
-      this.sparkMesh.isVisible = true;
-      this.sparkMesh.position.copyFrom(hitPoint);
-      this.sparkMesh.scaling.setAll(0.75 + Math.abs(Math.sin(this.beamPulse * 1.4)) * 0.65);
-
-      // Tint beam slightly toward the resource being mined
-      if (active.spec.kind === 'ice') {
-        this.beamMat.emissiveColor.set(0.3, 0.92, 1.0);
-      } else if (active.spec.kind === 'ore') {
-        this.beamMat.emissiveColor.set(1.0, 0.65, 0.22);
-      } else {
-        this.beamMat.emissiveColor.set(0.65, 0.88, 1.0);
-      }
+    if (active.spec.kind === 'ice') {
+      this.sparkMat.emissiveColor.set(0.55, 0.94, 1.0);
+    } else if (active.spec.kind === 'ore') {
+      this.sparkMat.emissiveColor.set(1.0, 0.68, 0.2);
+    } else {
+      this.sparkMat.emissiveColor.set(0.88, 0.84, 0.72);
     }
 
-    // Damage vein & shrink slightly with jitter feedback
+    // Eject mineral rock / ice chips radially in 1/6 g arcs around the drill contact point
+    for (let i = 0; i < this.debrisChips.length; i++) {
+      const chip = this.debrisChips[i];
+      chip.isVisible = true;
+      chip.material = chipMat;
+      const cycle = ((this.drillEffectPhase * 0.14 + i / this.debrisChips.length) % 1 + 1) % 1;
+      const angle = i * 1.047 + this.drillEffectPhase * 0.25;
+      const radial = 0.16 + cycle * 0.75;
+      const arcY = 0.1 + cycle * 0.62 - cycle * cycle * 0.58;
+      chip.position.set(
+        hitPoint.x + Math.cos(angle) * radial,
+        hitPoint.y + arcY,
+        hitPoint.z + Math.sin(angle) * radial,
+      );
+      chip.rotation.set(this.drillEffectPhase * 0.4 + i, this.drillEffectPhase * 0.5, i);
+      const chipScale = Math.max(0.25, 1.15 - cycle * 0.9);
+      chip.scaling.setAll(chipScale);
+    }
+
+    // Damage vein & shrink slightly with mechanical drill vibration
     active.hp -= MINING_DPS * dtSec;
     const ratio = Math.max(0.25, active.hp / active.spec.maxHp);
     const s = active.spec.scale * (0.45 + 0.55 * ratio);
@@ -310,8 +329,7 @@ export class ResourceNodeManager {
       this.depletedIds.add(active.spec.id);
       active.mesh.dispose();
       this.activeNodes.delete(active.spec.id);
-      this.beamMesh.isVisible = false;
-      this.sparkMesh.isVisible = false;
+      this.hideDrillEffects();
       return event;
     }
 
@@ -343,9 +361,12 @@ export class ResourceNodeManager {
     }
     this.activeNodes.clear();
     this.loadedChunks.clear();
-    this.beamMesh.dispose();
+    for (const chip of this.debrisChips) {
+      chip.dispose();
+    }
+    this.debrisChips.length = 0;
     this.sparkMesh.dispose();
-    this.beamMat.dispose();
+    this.sparkMat.dispose();
     this.regolithMat.dispose();
     this.iceMat.dispose();
     this.oreMat.dispose();

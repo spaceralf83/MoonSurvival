@@ -45,7 +45,7 @@ export default defineConfig({
       },
       workbox: {
         // Precache all app shell, code chunks, local WASM decoders, textures, models, and audio
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm,woff2,glb,ktx2,ogg,mp3}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,svg,wasm,woff2,glb,ktx2,ogg,mp3}'],
         // HavokPhysics.wasm (~2.1 MB) exceeds Workbox's default 2 MiB limit
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         cleanupOutdatedCaches: true,

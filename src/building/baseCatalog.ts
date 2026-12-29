@@ -1,12 +1,56 @@
 import type { InventoryMap, ItemId } from '../survival/inventory';
 
+export type TechTier = 1 | 2 | 3;
+
+export interface TechTierInfo {
+  tier: TechTier;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  unlockRequirement: string;
+}
+
+export const TECH_TIERS: Record<TechTier, TechTierInfo> = {
+  1: {
+    tier: 1,
+    label: 'Stufe 1: Roboter & Energie',
+    shortLabel: 'Stufe 1 · Roboter',
+    subtitle: 'Energiegewinnung, Akkus, Strommasten & Ladestation für den Optimus-Roboter.',
+    unlockRequirement: 'Von Beginn an verfügbar',
+  },
+  2: {
+    tier: 2,
+    label: 'Stufe 2: Industrie & Fabriken',
+    shortLabel: 'Stufe 2 · Fabriken',
+    subtitle: 'Raffination & Fertigung von Titan-Legierungen, Elektronik & Eis-Elektrolyse.',
+    unlockRequirement: 'Benötigt ein verkabeltes, bestromtes Solar-Array + Akku-Speicher (Stufe 1)',
+  },
+  3: {
+    tier: 3,
+    label: 'Stufe 3: Menschliche Siedlung',
+    shortLabel: 'Stufe 3 · Siedler',
+    subtitle: 'Druckhabitate, geodätische Kuppeln, Hydroponik, O₂-Anlagen & Med-Labor.',
+    unlockRequirement: 'Benötigt mind. eine verkabelte, bestromte Fabrik der Stufe 2',
+  },
+};
+
 export type ModuleKind =
-  | 'habitat'
-  | 'airlock'
+  // Tier 1: Robot Survival & Power Infrastructure
   | 'solar_panel'
   | 'battery_bank'
+  | 'power_pylon'
+  | 'charging_dock'
+  // Tier 2: Industrial Processing & Factories
+  | 'regolith_refinery'
+  | 'crafting_station'
+  | 'ice_extractor'
+  // Tier 3: Human Settler Habitats & Life Support
+  | 'airlock'
+  | 'habitat'
+  | 'hab_dome'
+  | 'hydroponics_bay'
   | 'o2_generator'
-  | 'crafting_station';
+  | 'med_research_lab';
 
 export interface SnapSocket {
   /** Local offset from module center along X/Z before rotationY. */
@@ -18,6 +62,7 @@ export interface SnapSocket {
 
 export interface ModuleDefinition {
   kind: ModuleKind;
+  tier: TechTier;
   name: string;
   shortLabel: string;
   hotkey: string;
@@ -26,20 +71,30 @@ export interface ModuleDefinition {
   size: { x: number; y: number; z: number };
   /** Minimum horizontal clearance radius for overlap validation. */
   footprintRadius: number;
+  /** Local height (m) of the power cable terminal insulator above module ground Y. */
+  terminalHeight: number;
   /** Power produced in kW under full lunar sunlight (0 if not a generator). */
   powerGenKw: number;
   /** Continuous power consumed in kW when active. */
   powerDemandKw: number;
   /** Stored energy capacity in kWh-equivalent units (battery banks). */
   batteryCapacity: number;
-  /** O2 generated per second into the local base network. */
+  /** O2 generated per second into the local base network (for Tier 3 human habitats). */
   o2GenRate: number;
-  /** O2 consumed per second to keep module pressurized. */
+  /** O2 consumed per second to keep a human habitat module pressurized. */
   o2DemandRate: number;
-  /** Whether standing near this powered & oxygenated module recharges EVA suit vitals. */
+  /** Human settler housing capacity provided when powered & oxygenated. */
+  settlerCapacity: number;
+  /** True when standing near this powered module rapidly recharges the Optimus robot. */
+  providesRobotCharging: boolean;
+  /** Legacy flag: true for pressurized human habitats / airlocks. */
   providesLifeSupport: boolean;
-  /** Whether standing near this powered module unlocks Base Crafting Station recipes. */
+  /** True when standing near this powered module unlocks Refinery recipes (alloy & ore). */
+  providesRefinery: boolean;
+  /** True when standing near this powered module unlocks Component Factory recipes. */
   providesCrafting: boolean;
+  /** True when standing near this powered module unlocks Ice & O2 tank extraction. */
+  providesIcePlant: boolean;
   /** Magnetic snap sockets for seamless modular docking (Habitats & Airlocks). */
   sockets: readonly SnapSocket[];
   /** Resource cost required to construct this module. */
@@ -56,130 +111,366 @@ export interface PlacedModuleRecord {
 }
 
 export const MODULE_ORDER: readonly ModuleKind[] = [
-  'habitat',
-  'airlock',
+  // Tier 1
   'solar_panel',
   'battery_bank',
-  'o2_generator',
+  'power_pylon',
+  'charging_dock',
+  // Tier 2
+  'regolith_refinery',
   'crafting_station',
+  'ice_extractor',
+  // Tier 3
+  'airlock',
+  'habitat',
+  'hab_dome',
+  'hydroponics_bay',
+  'o2_generator',
+  'med_research_lab',
 ];
 
+export const MODULES_BY_TIER: Record<TechTier, readonly ModuleKind[]> = {
+  1: ['solar_panel', 'battery_bank', 'power_pylon', 'charging_dock'],
+  2: ['regolith_refinery', 'crafting_station', 'ice_extractor'],
+  3: ['airlock', 'habitat', 'hab_dome', 'hydroponics_bay', 'o2_generator', 'med_research_lab'],
+};
+
 export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
+  // ── TIER 1: Robot Survival & Power Grid ────────────────────────────────────
+  solar_panel: {
+    kind: 'solar_panel',
+    tier: 1,
+    name: 'Solarpaneel-Array',
+    shortLabel: 'Solar',
+    hotkey: '1',
+    description: 'Erzeugt +7,0 kW Sonnenenergie. Muss per Stromleitung (C) mit Akkus oder Modulen verbunden werden.',
+    size: { x: 3.4, y: 2.4, z: 1.8 },
+    footprintRadius: 1.5,
+    terminalHeight: 1.45,
+    powerGenKw: 7.0,
+    powerDemandKw: 0,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 2, regolith: 1 },
+  },
+  battery_bank: {
+    kind: 'battery_bank',
+    tier: 1,
+    name: 'Akku-Speicher',
+    shortLabel: 'Akku',
+    hotkey: '2',
+    description: 'Speichert 140 kWh für die Mondnacht. Per Stromleitung an Solar-Arrays & Verbraucher anschließen.',
+    size: { x: 2.2, y: 1.8, z: 1.6 },
+    footprintRadius: 1.25,
+    terminalHeight: 1.75,
+    powerGenKw: 0,
+    powerDemandKw: 0,
+    batteryCapacity: 140,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: true,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 3, regolith: 1 },
+  },
+  power_pylon: {
+    kind: 'power_pylon',
+    tier: 1,
+    name: 'Strommast',
+    shortLabel: 'Mast',
+    hotkey: '3',
+    description: 'Verteiler- & Relais-Mast für Stromleitungen über weite Strecken (bis 26 m je Segment).',
+    size: { x: 1.0, y: 3.2, z: 1.0 },
+    footprintRadius: 0.75,
+    terminalHeight: 2.95,
+    powerGenKw: 0,
+    powerDemandKw: 0,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 1, regolith: 1 },
+  },
+  charging_dock: {
+    kind: 'charging_dock',
+    tier: 1,
+    name: 'Roboter-Ladestation',
+    shortLabel: 'Ladepad',
+    hotkey: '4',
+    description: 'Schnelllade- & Diagnose-Dock für den Optimus-Roboter und den Mond-Rover (-1,2 kW).',
+    size: { x: 2.8, y: 2.3, z: 2.8 },
+    footprintRadius: 1.55,
+    terminalHeight: 2.25,
+    powerGenKw: 0,
+    powerDemandKw: 1.2,
+    batteryCapacity: 25,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: true,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 2, regolith: 2 },
+  },
+
+  // ── TIER 2: Industry & Factories ───────────────────────────────────────────
+  regolith_refinery: {
+    kind: 'regolith_refinery',
+    tier: 2,
+    name: 'Erz-Raffinerie',
+    shortLabel: 'Raffinerie',
+    hotkey: '1',
+    description: 'Schmilzt Titan-Legierungen & raffiniert Ilmenit-Erz aus Regolith (-3,0 kW). Schaltet Stufe 3 frei.',
+    size: { x: 3.4, y: 3.1, z: 2.6 },
+    footprintRadius: 1.85,
+    terminalHeight: 2.45,
+    powerGenKw: 0,
+    powerDemandKw: 3.0,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: true,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { regolith: 3, ore: 3 },
+  },
+  crafting_station: {
+    kind: 'crafting_station',
+    tier: 2,
+    name: 'Komponenten-Fabrik',
+    shortLabel: 'Fabrik',
+    hotkey: '2',
+    description: 'Fertigt Elektronik-Module & Präzisions-Akkus für Siedlungs-Habitate (-2,5 kW). Schaltet Stufe 3 frei.',
+    size: { x: 3.0, y: 2.4, z: 2.2 },
+    footprintRadius: 1.6,
+    terminalHeight: 2.3,
+    powerGenKw: 0,
+    powerDemandKw: 2.5,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: true,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { regolith: 3, ore: 4 },
+  },
+  ice_extractor: {
+    kind: 'ice_extractor',
+    tier: 2,
+    name: 'Eis- & Treibstoffwerk',
+    shortLabel: 'Eiswerk',
+    hotkey: '3',
+    description: 'Elektrolysiert Krater-Eis zu Wasser, O₂ (+5,0 O₂/s) & Siedler-Vorräten (-3,5 kW).',
+    size: { x: 3.0, y: 3.2, z: 2.4 },
+    footprintRadius: 1.7,
+    terminalHeight: 2.6,
+    powerGenKw: 0,
+    powerDemandKw: 3.5,
+    batteryCapacity: 0,
+    o2GenRate: 5.0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: true,
+    sockets: [],
+    cost: { ice: 2, ore: 3, regolith: 2 },
+  },
+
+  // ── TIER 3: Human Settler Habitats & Facilities ────────────────────────────
+  airlock: {
+    kind: 'airlock',
+    tier: 3,
+    name: 'Luftschleuse',
+    shortLabel: 'Schleuse',
+    hotkey: '1',
+    description: 'Magnetisch andockbare Druckschleuse für menschliche Siedler-Habitate (-0,8 kW).',
+    size: { x: 2.6, y: 2.6, z: 2.6 },
+    footprintRadius: 1.4,
+    terminalHeight: 2.55,
+    powerGenKw: 0,
+    powerDemandKw: 0.8,
+    batteryCapacity: 5,
+    o2GenRate: 0,
+    o2DemandRate: 0.5,
+    settlerCapacity: 0,
+    providesRobotCharging: true,
+    providesLifeSupport: true,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [
+      { dx: 0, dz: 1.3, normalAngle: 0 },
+      { dx: 0, dz: -1.3, normalAngle: Math.PI },
+    ],
+    cost: { regolith: 2, alloy: 2 },
+  },
   habitat: {
     kind: 'habitat',
-    name: 'Habitat-Modul',
+    tier: 3,
+    name: 'Wohn-Habitat',
     shortLabel: 'Habitat',
-    hotkey: '1',
-    description: 'Druckbeaufschlagtes Wohnmodul. Lädt O₂, Energie & Hülle im Umkreis bei aktiver Versorgung.',
+    hotkey: '2',
+    description: 'Druckbeaufschlagtes Wohnmodul für 4 menschliche Siedler mit 4 Andockports (-2,0 kW).',
     size: { x: 4.4, y: 3.0, z: 4.4 },
     footprintRadius: 2.35,
+    terminalHeight: 3.1,
     powerGenKw: 0,
     powerDemandKw: 2.0,
     batteryCapacity: 15,
     o2GenRate: 0,
-    o2DemandRate: 1.4,
+    o2DemandRate: 1.2,
+    settlerCapacity: 4,
+    providesRobotCharging: true,
     providesLifeSupport: true,
+    providesRefinery: false,
     providesCrafting: false,
+    providesIcePlant: false,
     sockets: [
       { dx: 0, dz: 2.2, normalAngle: 0 },
       { dx: 2.2, dz: 0, normalAngle: Math.PI / 2 },
       { dx: 0, dz: -2.2, normalAngle: Math.PI },
       { dx: -2.2, dz: 0, normalAngle: -Math.PI / 2 },
     ],
-    cost: { regolith: 4, ore: 2 },
+    cost: { regolith: 4, alloy: 2, components: 1 },
   },
-  airlock: {
-    kind: 'airlock',
-    name: 'Luftschleuse',
-    shortLabel: 'Schleuse',
-    hotkey: '2',
-    description: 'Magnetisch andockbare Schleuse – erweitert Basis-Versorgung & Verbindungsports.',
-    size: { x: 2.6, y: 2.6, z: 2.6 },
-    footprintRadius: 1.4,
-    powerGenKw: 0,
-    powerDemandKw: 0.8,
-    batteryCapacity: 5,
-    o2GenRate: 0,
-    o2DemandRate: 0.5,
-    providesLifeSupport: true,
-    providesCrafting: false,
-    sockets: [
-      { dx: 0, dz: 1.3, normalAngle: 0 },
-      { dx: 0, dz: -1.3, normalAngle: Math.PI },
-    ],
-    cost: { regolith: 2, ore: 2 },
-  },
-  solar_panel: {
-    kind: 'solar_panel',
-    name: 'Solarpaneel-Array',
-    shortLabel: 'Solar',
+  hab_dome: {
+    kind: 'hab_dome',
+    tier: 3,
+    name: 'Geodätische Kuppel',
+    shortLabel: 'Kuppel',
     hotkey: '3',
-    description: 'Erzeugt +6,5 kW saubere Sonnenenergie für das lokale Basisnetz (16 m Reichweite).',
-    size: { x: 3.4, y: 2.4, z: 1.8 },
-    footprintRadius: 1.5,
-    powerGenKw: 6.5,
-    powerDemandKw: 0,
-    batteryCapacity: 0,
-    o2GenRate: 0,
-    o2DemandRate: 0,
-    providesLifeSupport: false,
-    providesCrafting: false,
-    sockets: [],
-    cost: { ore: 2, regolith: 1 },
-  },
-  battery_bank: {
-    kind: 'battery_bank',
-    name: 'Batterie-Speicher',
-    shortLabel: 'Batterie',
-    hotkey: '4',
-    description: 'Speichert 120 kWh Solar-Überschuss und überbrückt Lastspitzen oder Mondnacht.',
-    size: { x: 2.2, y: 1.8, z: 1.6 },
-    footprintRadius: 1.25,
+    description: 'Großraum-Koloniekuppel für 8 menschliche Siedler mit Panoramadach & 4 Ports (-3,0 kW).',
+    size: { x: 6.2, y: 4.2, z: 6.2 },
+    footprintRadius: 3.25,
+    terminalHeight: 2.6,
     powerGenKw: 0,
-    powerDemandKw: 0,
-    batteryCapacity: 120,
+    powerDemandKw: 3.0,
+    batteryCapacity: 25,
     o2GenRate: 0,
-    o2DemandRate: 0,
-    providesLifeSupport: false,
+    o2DemandRate: 1.8,
+    settlerCapacity: 8,
+    providesRobotCharging: true,
+    providesLifeSupport: true,
+    providesRefinery: false,
     providesCrafting: false,
-    sockets: [],
-    cost: { ore: 3, regolith: 1 },
+    providesIcePlant: false,
+    sockets: [
+      { dx: 0, dz: 3.1, normalAngle: 0 },
+      { dx: 3.1, dz: 0, normalAngle: Math.PI / 2 },
+      { dx: 0, dz: -3.1, normalAngle: Math.PI },
+      { dx: -3.1, dz: 0, normalAngle: -Math.PI / 2 },
+    ],
+    cost: { regolith: 5, alloy: 3, components: 2 },
+  },
+  hydroponics_bay: {
+    kind: 'hydroponics_bay',
+    tier: 3,
+    name: 'Hydroponik-Gewächshaus',
+    shortLabel: 'Hydroponik',
+    hotkey: '4',
+    description: 'Nahrungs- & Sauerstoff-Biosphäre (+1,4 O₂/s) für menschliche Kolonisten (-2,8 kW).',
+    size: { x: 3.6, y: 2.9, z: 5.0 },
+    footprintRadius: 2.25,
+    terminalHeight: 2.85,
+    powerGenKw: 0,
+    powerDemandKw: 2.8,
+    batteryCapacity: 0,
+    o2GenRate: 1.4,
+    o2DemandRate: 0,
+    settlerCapacity: 2,
+    providesRobotCharging: false,
+    providesLifeSupport: true,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [
+      { dx: 0, dz: 2.5, normalAngle: 0 },
+      { dx: 0, dz: -2.5, normalAngle: Math.PI },
+    ],
+    cost: { ice: 3, alloy: 2, components: 2 },
   },
   o2_generator: {
     kind: 'o2_generator',
-    name: 'O₂-Generator',
-    shortLabel: 'O₂-Gen',
+    tier: 3,
+    name: 'Lebenserhaltung (O₂)',
+    shortLabel: 'O₂-Anlage',
     hotkey: '5',
-    description: 'Erzeugt +4,0 O₂/s aus Mond-Regolith & Eis-Katalyse für alle verbundenen Habitate.',
+    description: 'Erzeugt +4,5 O₂/s & Druckluft-Aufbereitung für alle angeschlossenen Siedler-Habitate (-2,5 kW).',
     size: { x: 2.4, y: 2.4, z: 2.0 },
     footprintRadius: 1.35,
+    terminalHeight: 2.45,
     powerGenKw: 0,
     powerDemandKw: 2.5,
     batteryCapacity: 0,
-    o2GenRate: 4.0,
+    o2GenRate: 4.5,
     o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
     providesLifeSupport: false,
+    providesRefinery: false,
     providesCrafting: false,
+    providesIcePlant: false,
     sockets: [],
-    cost: { ice: 2, ore: 2 },
+    cost: { ice: 2, alloy: 2, components: 1 },
   },
-  crafting_station: {
-    kind: 'crafting_station',
-    name: 'Crafting-Station',
-    shortLabel: 'Werkbank',
+  med_research_lab: {
+    kind: 'med_research_lab',
+    tier: 3,
+    name: 'Med- & Forschungslabor',
+    shortLabel: 'Med-Labor',
     hotkey: '6',
-    description: 'Schaltet bei Stromversorgung effiziente Basis-Fertigung & Vorrats-Synthese frei.',
-    size: { x: 2.2, y: 1.9, z: 1.6 },
-    footprintRadius: 1.2,
+    description: 'Krankenstation, Strahlungsdiagnostik & Mond-Forschungsmodul für Siedler (-3,2 kW).',
+    size: { x: 4.0, y: 3.3, z: 4.0 },
+    footprintRadius: 2.15,
+    terminalHeight: 3.15,
     powerGenKw: 0,
-    powerDemandKw: 1.0,
-    batteryCapacity: 0,
+    powerDemandKw: 3.2,
+    batteryCapacity: 10,
     o2GenRate: 0,
-    o2DemandRate: 0,
-    providesLifeSupport: false,
-    providesCrafting: true,
-    sockets: [],
-    cost: { regolith: 2, ore: 2 },
+    o2DemandRate: 1.0,
+    settlerCapacity: 2,
+    providesRobotCharging: true,
+    providesLifeSupport: true,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [
+      { dx: 0, dz: 2.0, normalAngle: 0 },
+      { dx: 0, dz: -2.0, normalAngle: Math.PI },
+    ],
+    cost: { regolith: 3, alloy: 3, components: 2 },
   },
 };
 

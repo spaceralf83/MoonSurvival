@@ -20,7 +20,7 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
   const setInventoryOpen = useStore((s) => s.setInventoryOpen);
   const inventory = useStore((s) => s.inventory);
   const suit = useStore((s) => s.suit);
-  const nearCraftingStation = useStore((s) => s.base.nearCraftingStation);
+  const base = useStore((s) => s.base);
 
   useEffect(() => {
     if (!inventoryOpen) return;
@@ -35,7 +35,16 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
 
   if (!inventoryOpen) return null;
 
-  const renderRecipeRow = (recipe: FieldRecipe, locked: boolean) => {
+  const isRecipeLocked = (recipe: FieldRecipe): string | null => {
+    if (recipe.requiresRefinery && !base.nearRefinery) return 'Erz-Raffinerie fehlt';
+    if (recipe.requiresCraftingStation && !base.nearCraftingStation) return 'Komponenten-Fabrik fehlt';
+    if (recipe.requiresIcePlant && !base.nearIcePlant) return 'Eis-Werk fehlt';
+    return null;
+  };
+
+  const renderRecipeRow = (recipe: FieldRecipe) => {
+    const lockReason = isRecipeLocked(recipe);
+    const locked = lockReason !== null;
     const craftable = !locked && canCraftRecipe(inventory, recipe);
     const costSummary = Object.entries(recipe.inputs)
       .map(([itemId, qty]) => `${qty}× ${ITEM_CATALOG[itemId as ItemId].shortLabel}`)
@@ -67,7 +76,7 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
               : 'border border-slate-700 bg-slate-900 text-slate-500 cursor-not-allowed'
           }`}
         >
-          {locked ? 'Werkbank fehlt' : 'Herstellen'}
+          {lockReason ?? 'Herstellen'}
         </button>
       </div>
     );
@@ -84,16 +93,17 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
     >
       <div
         role="dialog"
-        aria-label="EVA-Inventar"
+        aria-label="Optimus Frachtraum & Fabriken"
         class="w-full max-w-lg max-h-full overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-950/95 p-5 text-slate-100 shadow-2xl"
       >
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
-              EVA-Inventar & Basis-Werkbank
+              Optimus Frachtraum & Fabriken
             </h2>
             <p class="text-xs text-slate-400">
-              O₂ {Math.round(suit.oxygen)}% · Energie {Math.round(suit.power)}% · Anzug {suit.suitTempC.toFixed(1)} °C
+              Energie {Math.round(suit.power)}% · Chassis {Math.round(suit.health)}% · Kern{' '}
+              {suit.suitTempC.toFixed(1)} °C
             </p>
           </div>
           <button
@@ -105,20 +115,17 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
           </button>
         </div>
 
-        {/* Stored Resources & Consumables */}
+        {/* Stored Resources, Manufactured Materials & Battery Cells */}
         <div class="mt-4">
           <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Anzug-Frachtraum
+            Fracht-Kompartiment
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {ITEM_ORDER.map((id) => {
               const def = ITEM_CATALOG[id];
               const count = inventory[id] ?? 0;
-              const isO2 = id === 'o2_canister';
               const isBattery = id === 'battery_cell';
-              const canUse =
-                (isO2 && count > 0 && suit.oxygen < 99.5) ||
-                (isBattery && count > 0 && suit.power < 99.5);
+              const canUse = isBattery && count > 0 && suit.power < 99.5;
 
               return (
                 <div
@@ -137,18 +144,18 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
                     </span>
                   </div>
 
-                  {(isO2 || isBattery) && (
+                  {isBattery && (
                     <button
                       type="button"
                       disabled={!canUse}
                       onClick={() => onUseConsumable(id)}
                       class={`mt-2.5 min-h-[32px] w-full rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                         canUse
-                          ? 'bg-sky-400 text-slate-950 hover:bg-sky-300 cursor-pointer'
+                          ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer'
                           : 'bg-slate-900/60 text-slate-500 cursor-not-allowed'
                       }`}
                     >
-                      {isO2 ? 'O₂ nachfüllen (+45 %)' : 'Akku laden (+45 %)'}
+                      Optimus laden (+45 % Energie)
                     </button>
                   )}
                 </div>
@@ -160,32 +167,48 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
         {/* Field Crafting / Synthesis */}
         <div class="mt-5">
           <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Anzug-Feldsynthese (überall verfügbar)
+            Optimus Feld-Fertigung (überall verfügbar)
           </div>
-          <div class="space-y-2">
-            {FIELD_RECIPES.map((recipe) => renderRecipeRow(recipe, false))}
-          </div>
+          <div class="space-y-2">{FIELD_RECIPES.map((recipe) => renderRecipeRow(recipe))}</div>
         </div>
 
-        {/* Base Crafting Station Recipes */}
+        {/* Tier 2 Industrial Factories */}
         <div class="mt-5">
-          <div class="flex items-center justify-between mb-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span class="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Basis-Crafting-Station
+              Stufe-2-Fabriken (verkabelt & bestromt)
             </span>
-            <span
-              class={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                nearCraftingStation
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'bg-slate-800 text-slate-400 border border-slate-700'
-              }`}
-            >
-              {nearCraftingStation ? '● Station aktiv' : 'Benötigt bestromte Werkbank'}
-            </span>
+            <div class="flex items-center gap-1.5 text-[10px] font-semibold">
+              <span
+                class={`rounded-full px-2 py-0.5 border ${
+                  base.nearRefinery
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}
+              >
+                Raffinerie {base.nearRefinery ? '●' : '○'}
+              </span>
+              <span
+                class={`rounded-full px-2 py-0.5 border ${
+                  base.nearCraftingStation
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}
+              >
+                Fabrik {base.nearCraftingStation ? '●' : '○'}
+              </span>
+              <span
+                class={`rounded-full px-2 py-0.5 border ${
+                  base.nearIcePlant
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}
+              >
+                Eiswerk {base.nearIcePlant ? '●' : '○'}
+              </span>
+            </div>
           </div>
-          <div class="space-y-2">
-            {BASE_RECIPES.map((recipe) => renderRecipeRow(recipe, !nearCraftingStation))}
-          </div>
+          <div class="space-y-2">{BASE_RECIPES.map((recipe) => renderRecipeRow(recipe))}</div>
         </div>
       </div>
     </div>

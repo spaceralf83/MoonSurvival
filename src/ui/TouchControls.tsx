@@ -202,8 +202,8 @@ export function TouchControls({
                 }
               }}
             >
-              <span>Abbau</span>
-              <span class="text-[8px] font-normal opacity-80">Laser</span>
+              <span>Bohren</span>
+              <span class="text-[8px] font-normal opacity-80">Bohrer</span>
             </button>
           )}
 

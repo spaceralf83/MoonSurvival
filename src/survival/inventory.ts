@@ -1,4 +1,11 @@
-export type ItemId = 'regolith' | 'ice' | 'ore' | 'o2_canister' | 'battery_cell';
+export type ItemId =
+  | 'regolith'
+  | 'ice'
+  | 'ore'
+  | 'alloy'
+  | 'components'
+  | 'battery_cell'
+  | 'o2_canister';
 
 export type ResourceKind = 'regolith' | 'ice' | 'ore';
 
@@ -7,7 +14,7 @@ export interface ItemDefinition {
   name: string;
   shortLabel: string;
   description: string;
-  category: 'resource' | 'consumable';
+  category: 'resource' | 'manufactured' | 'consumable';
   accentClass: string;
 }
 
@@ -16,15 +23,15 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     id: 'regolith',
     name: 'Mond-Regolith',
     shortLabel: 'Regolith',
-    description: 'Feines Silikat-Pulver für Basismaterialien, Strahlenschutz und Synthese.',
+    description: 'Silikat-Regolith von Hochlandhängen – Basisrohstoff für Bau, Sinter-Schutz & Raffination.',
     category: 'resource',
     accentClass: 'text-slate-200 border-slate-500/50 bg-slate-800/70',
   },
   ice: {
     id: 'ice',
-    name: 'Wassereis',
+    name: 'Krater-Wassereis',
     shortLabel: 'Eis',
-    description: 'Gefrorenes Wasser aus kalten Kraterböden – Rohstoff für O₂-Elektrolyse.',
+    description: 'Tiefgefrorenes Eis aus abgeschotteten Schattenkratern – für Treibstoffwerke & menschliche Habitate.',
     category: 'resource',
     accentClass: 'text-cyan-200 border-cyan-400/50 bg-cyan-950/60',
   },
@@ -32,25 +39,41 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     id: 'ore',
     name: 'Ilmenit-Erz',
     shortLabel: 'Erz',
-    description: 'Titan- & Eisen-haltiges Basalt-Erz für Energiezellen und Module.',
+    description: 'Titan- & eisenreiches Basalterz aus Maria-Becken und Kraterrändern.',
     category: 'resource',
     accentClass: 'text-amber-200 border-amber-400/50 bg-amber-950/60',
   },
-  o2_canister: {
-    id: 'o2_canister',
-    name: 'O₂-Kanister',
-    shortLabel: 'O₂-Tank',
-    description: 'Tragbarer Sauerstoff-Nachfülltank (+45 % O₂ im EVA-Anzug).',
-    category: 'consumable',
-    accentClass: 'text-sky-200 border-sky-400/60 bg-sky-950/70',
+  alloy: {
+    id: 'alloy',
+    name: 'Titan-Legierung',
+    shortLabel: 'Legierung',
+    description: 'In der Erz-Raffinerie geschmolzenes Strukturmetall für Druckhabitate & Fabriken.',
+    category: 'manufactured',
+    accentClass: 'text-indigo-200 border-indigo-400/50 bg-indigo-950/60',
+  },
+  components: {
+    id: 'components',
+    name: 'Elektronik-Module',
+    shortLabel: 'Elektronik',
+    description: 'In der Komponenten-Fabrik gefertigte Steuer- & Lebenserhaltungsplatinen (Stufe 3).',
+    category: 'manufactured',
+    accentClass: 'text-violet-200 border-violet-400/50 bg-violet-950/60',
   },
   battery_cell: {
     id: 'battery_cell',
-    name: 'EVA-Batteriezelle',
-    shortLabel: 'Akku',
-    description: 'Hochleistungs-Notfallzelle (+45 % Anzug-Energie).',
+    name: 'Hochleistungs-Akku',
+    shortLabel: 'Akku-Zelle',
+    description: 'Wechselbarer Reserve-Akku für den Optimus-Roboter (+45 % Energie sofort).',
     category: 'consumable',
     accentClass: 'text-emerald-200 border-emerald-400/60 bg-emerald-950/70',
+  },
+  o2_canister: {
+    id: 'o2_canister',
+    name: 'O₂-Drucktank',
+    shortLabel: 'O₂-Tank',
+    description: 'Industrieller Sauerstoff-Vorratstank für zukünftige menschliche Siedler (Roboter benötigt kein O₂).',
+    category: 'manufactured',
+    accentClass: 'text-sky-200 border-sky-400/50 bg-sky-950/60',
   },
 };
 
@@ -58,33 +81,35 @@ export const ITEM_ORDER: readonly ItemId[] = [
   'regolith',
   'ice',
   'ore',
-  'o2_canister',
+  'alloy',
+  'components',
   'battery_cell',
 ];
 
 export type InventoryMap = Record<ItemId, number>;
 
 export interface FieldRecipe {
-  id: 'craft_o2' | 'craft_battery' | 'base_o2_efficient' | 'base_battery_efficient' | 'base_regolith_refine';
+  id:
+    | 'craft_battery'
+    | 'base_battery_efficient'
+    | 'base_regolith_refine'
+    | 'refine_alloy'
+    | 'fabricate_components'
+    | 'extract_o2_tank';
   label: string;
   description: string;
+  requiresRefinery?: boolean;
   requiresCraftingStation?: boolean;
+  requiresIcePlant?: boolean;
   inputs: Partial<Record<ItemId, number>>;
   output: { item: ItemId; count: number };
 }
 
 export const FIELD_RECIPES: readonly FieldRecipe[] = [
   {
-    id: 'craft_o2',
-    label: 'O₂-Elektrolyse (Anzug)',
-    description: 'Spaltet Wassereis im Anzug in atembaren Sauerstoff für einen EVA-Kanister.',
-    inputs: { ice: 2 },
-    output: { item: 'o2_canister', count: 1 },
-  },
-  {
     id: 'craft_battery',
-    label: 'Notfall-Batteriezelle',
-    description: 'Synthetisiert eine tragbare Anzug-Energiezelle aus Erz & Regolith.',
+    label: 'Feld-Reserve-Akku (Optimus)',
+    description: 'Baut im Feld einen tragbaren Notfall-Akku (+45 % Roboter-Energie) aus Erz & Regolith.',
     inputs: { ore: 2, regolith: 1 },
     output: { item: 'battery_cell', count: 1 },
   },
@@ -92,28 +117,44 @@ export const FIELD_RECIPES: readonly FieldRecipe[] = [
 
 export const BASE_RECIPES: readonly FieldRecipe[] = [
   {
-    id: 'base_o2_efficient',
-    label: 'Hochdruck-O₂-Abfüllung',
-    description: 'Doppelte Effizienz an einer mit Strom versorgten Crafting-Station.',
+    id: 'refine_alloy',
+    label: 'Titan-Legierung schmelzen',
+    description: 'Raffiniert Ilmenit-Erz & Regolith zu druckfesten Titan-Strukturplatten für Stufe-3-Habitate.',
+    requiresRefinery: true,
+    inputs: { ore: 2, regolith: 1 },
+    output: { item: 'alloy', count: 2 },
+  },
+  {
+    id: 'base_regolith_refine',
+    label: 'Regolith-Sinter-Raffination',
+    description: 'Extrahiert wertvolles Ilmenit-Erz aus abgebautem Mond-Regolith in der Raffinerie.',
+    requiresRefinery: true,
+    inputs: { regolith: 3 },
+    output: { item: 'ore', count: 1 },
+  },
+  {
+    id: 'fabricate_components',
+    label: 'Elektronik-Module fertigen',
+    description: 'Druckt Sensorik & Lebenserhaltungs-Steuerungen in der bestromten Komponenten-Fabrik.',
     requiresCraftingStation: true,
-    inputs: { ice: 1 },
-    output: { item: 'o2_canister', count: 1 },
+    inputs: { alloy: 1, ore: 1 },
+    output: { item: 'components', count: 2 },
   },
   {
     id: 'base_battery_efficient',
     label: 'Präzisions-Akkuzelle',
-    description: 'Spart Ilmenit-Erz durch automatisierte Werkbank-Fertigung.',
+    description: 'Effiziente Roboter-Akkus aus der bestromten Komponenten-Fabrik.',
     requiresCraftingStation: true,
     inputs: { ore: 1, regolith: 1 },
     output: { item: 'battery_cell', count: 1 },
   },
   {
-    id: 'base_regolith_refine',
-    label: 'Regolith-Sinter-Raffination',
-    description: 'Extrahiert wertvolles Ilmenit-Erz aus abgebautem Mond-Regolith.',
-    requiresCraftingStation: true,
-    inputs: { regolith: 3 },
-    output: { item: 'ore', count: 1 },
+    id: 'extract_o2_tank',
+    label: 'Siedler-O₂-Vorrat abfüllen',
+    description: 'Elektrolysiert Krater-Wassereis zu Sauerstoff-Vorratstanks für menschliche Kolonisten.',
+    requiresIcePlant: true,
+    inputs: { ice: 1 },
+    output: { item: 'o2_canister', count: 1 },
   },
 ];
 
@@ -121,18 +162,29 @@ export const ALL_RECIPES: readonly FieldRecipe[] = [...FIELD_RECIPES, ...BASE_RE
 
 export function createDefaultInventory(): InventoryMap {
   return {
-    regolith: 5,
-    ice: 2,
-    ore: 4,
-    o2_canister: 1,
-    battery_cell: 1,
+    regolith: 6,
+    ice: 0,
+    ore: 6,
+    alloy: 0,
+    components: 0,
+    battery_cell: 2,
+    o2_canister: 0,
   };
 }
 
 export function sanitizeInventory(raw?: Partial<Record<string, unknown>> | null): InventoryMap {
   const base = createDefaultInventory();
   if (!raw || typeof raw !== 'object') return base;
-  for (const id of ITEM_ORDER) {
+  const allKeys: ItemId[] = [
+    'regolith',
+    'ice',
+    'ore',
+    'alloy',
+    'components',
+    'battery_cell',
+    'o2_canister',
+  ];
+  for (const id of allKeys) {
     const val = raw[id];
     if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
       base[id] = Math.floor(val);

@@ -31,6 +31,8 @@ export interface InputFrame {
   dismantleJustPressed: boolean;
   /** Module hotbar slot pressed this frame (0..5 for keys 1..6), or null. */
   selectBuildSlot: number | null;
+  /** Edge-triggered Lunar Rover board/exit toggle (V). */
+  toggleVehicleJustPressed: boolean;
 }
 
 /**
@@ -74,9 +76,11 @@ export class InputManager {
   private rotateQueued = false;
   private dismantleQueued = false;
   private primaryClickQueued = false;
+  private vehicleQueued = false;
   private buildSlotQueued: number | null = null;
   private prevGamepadJump = false;
   private prevGamepadLamp = false;
+  private prevGamepadVehicle = false;
 
   // Virtual touch controls state
   private touchMoveX = 0;
@@ -121,6 +125,9 @@ export class InputManager {
     }
     if (code === 'KeyX' && !this.keys.has('KeyX')) {
       this.dismantleQueued = true;
+    }
+    if (code === 'KeyV' && !this.keys.has('KeyV')) {
+      this.vehicleQueued = true;
     }
     if (code.startsWith('Digit') && code.length === 6) {
       const idx = Number(code[5]) - 1;
@@ -281,6 +288,11 @@ export class InputManager {
     this.lampQueued = true;
   }
 
+  /** Called by HUD or Touch Rover button to board/exit the Lunar Rover. */
+  public triggerVehicleToggle(): void {
+    this.vehicleQueued = true;
+  }
+
   /**
    * Samples unified input state for the current frame and resets accumulated deltas.
    */
@@ -329,6 +341,10 @@ export class InputManager {
           const gpLamp = Boolean(gp.buttons[3]?.pressed);
           if (gpLamp && !this.prevGamepadLamp) this.lampQueued = true;
           this.prevGamepadLamp = gpLamp;
+
+          const gpVehicle = Boolean(gp.buttons[1]?.pressed);
+          if (gpVehicle && !this.prevGamepadVehicle) this.vehicleQueued = true;
+          this.prevGamepadVehicle = gpVehicle;
         }
       }
     }
@@ -356,6 +372,7 @@ export class InputManager {
       rotateBuildJustPressed: this.rotateQueued,
       dismantleJustPressed: this.dismantleQueued,
       selectBuildSlot: this.buildSlotQueued,
+      toggleVehicleJustPressed: this.vehicleQueued,
     };
 
     this.accumYaw = 0;
@@ -367,6 +384,7 @@ export class InputManager {
     this.rotateQueued = false;
     this.dismantleQueued = false;
     this.primaryClickQueued = false;
+    this.vehicleQueued = false;
     this.buildSlotQueued = null;
 
     return frame;

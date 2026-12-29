@@ -157,6 +157,15 @@ describe('.moonsave Schema v2 Compression & Backward Compatibility', () => {
         { id: 'mod_2', kind: 'habitat', x: 14.0, y: 0.2, z: 12.0, rotationY: 0 },
       ],
       baseStoredEnergy: 42.5,
+      lunarCyclePhase: 0.42,
+      rover: {
+        x: 24.5,
+        y: 1.4,
+        z: -12.8,
+        yaw: 1.12,
+        battery: 79.5,
+        headlightsOn: true,
+      },
     };
 
     const compressed = encodeMoonSave(snapshot);

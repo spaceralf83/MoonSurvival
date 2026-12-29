@@ -11,6 +11,9 @@ import { TouchControls } from './TouchControls';
 interface AppProps {
   onDropCrate: () => void;
   onToggleLamp: () => void;
+  onToggleRover: () => void;
+  onToggleRoverHeadlights: () => void;
+  onAdvanceLunarTime: (phaseDelta: number) => void;
   onToggleBuildMode: () => void;
   onSelectModuleKind: (kind: ModuleKind) => void;
   onRotateBuild: () => void;
@@ -33,6 +36,9 @@ interface AppProps {
 export function App({
   onDropCrate,
   onToggleLamp,
+  onToggleRover,
+  onToggleRoverHeadlights,
+  onAdvanceLunarTime,
   onToggleBuildMode,
   onSelectModuleKind,
   onRotateBuild,
@@ -63,7 +69,7 @@ export function App({
             MoonSurvival
           </p>
           <p class="mt-1 text-xs text-slate-400">
-            Lade Mondoberfläche, Basisnetz & Havok 1/6 g Physik…
+            Lade Mondoberfläche, Rover, Basisnetz & Havok 1/6 g Physik…
           </p>
         </div>
       )}
@@ -87,10 +93,14 @@ export function App({
         onJumpChange={onTouchJumpChange}
         onMineChange={onTouchMineChange}
         onToggleLamp={onToggleLamp}
+        onToggleRover={onToggleRover}
+        onToggleRoverHeadlights={onToggleRoverHeadlights}
       />
       <HudOverlay
         onDropCrate={onDropCrate}
         onToggleLamp={onToggleLamp}
+        onToggleRover={onToggleRover}
+        onToggleRoverHeadlights={onToggleRoverHeadlights}
         onToggleBuildMode={onToggleBuildMode}
         onToggleInspector={onToggleInspector}
         onEmergencyRescue={onEmergencyRescue}
@@ -108,6 +118,7 @@ export function App({
         onExportSave={onExportSave}
         onImportSaveFile={onImportSaveFile}
         onResetWorld={onResetWorld}
+        onAdvanceLunarTime={onAdvanceLunarTime}
       />
       <PwaBanner />
     </>

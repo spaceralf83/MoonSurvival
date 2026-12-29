@@ -16,6 +16,7 @@ interface SettingsPanelProps {
   onExportSave: () => void;
   onImportSaveFile: (file: File) => void;
   onResetWorld: () => void;
+  onAdvanceLunarTime: (phaseDelta: number) => void;
 }
 
 export function SettingsPanel({
@@ -23,6 +24,7 @@ export function SettingsPanel({
   onExportSave,
   onImportSaveFile,
   onResetWorld,
+  onAdvanceLunarTime,
 }: SettingsPanelProps) {
   const settingsOpen = useStore((s) => s.settingsOpen);
   const setSettingsOpen = useStore((s) => s.setSettingsOpen);
@@ -32,6 +34,11 @@ export function SettingsPanel({
   const setControlMode = useStore((s) => s.setControlMode);
   const lookSensitivity = useStore((s) => s.lookSensitivity);
   const setLookSensitivity = useStore((s) => s.setLookSensitivity);
+  const audioMuted = useStore((s) => s.audioMuted);
+  const setAudioMuted = useStore((s) => s.setAudioMuted);
+  const audioVolume = useStore((s) => s.audioVolume);
+  const setAudioVolume = useStore((s) => s.setAudioVolume);
+  const lunarCycle = useStore((s) => s.lunarCycle);
   const backend = useStore((s) => s.backend);
   const rendererInfo = useStore((s) => s.rendererInfo);
   const storage = useStore((s) => s.storage);
@@ -76,7 +83,7 @@ export function SettingsPanel({
             <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
               System, Spielstand & Grafik
             </h2>
-            <p class="text-xs text-slate-400">Offline-Savegames, Steuerung & Presets</p>
+            <p class="text-xs text-slate-400">Offline-Savegames, Audio, Mondzeit & Presets</p>
           </div>
           <button
             type="button"
@@ -91,7 +98,7 @@ export function SettingsPanel({
         <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
           <div class="flex items-center justify-between text-xs">
             <span class="font-medium uppercase tracking-wider text-slate-300">
-              Offline-Spielstand
+              Offline-Spielstand (v3)
             </span>
             <span class="font-mono text-[11px] text-sky-300">{savedLabel}</span>
           </div>
@@ -141,6 +148,63 @@ export function SettingsPanel({
               }
             }}
           />
+        </div>
+
+        {/* Procedural Web Audio & Lunar Day/Night Cycle */}
+        <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium uppercase tracking-wider text-slate-300">
+              Audio & Mondzeit
+            </span>
+            <span class="font-mono text-[11px] text-amber-300">
+              {lunarCycle.phaseLabel} · {lunarCycle.clockLabel}
+            </span>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setAudioMuted(!audioMuted)}
+              class={`min-h-[34px] rounded-lg border px-3 py-1 text-xs font-medium cursor-pointer ${
+                audioMuted
+                  ? 'border-slate-700 bg-slate-900 text-slate-400'
+                  : 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+              }`}
+            >
+              {audioMuted ? 'Stumm' : 'Ton AN'}
+            </button>
+            <input
+              aria-label="Audio-Lautstärke"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={audioVolume}
+              disabled={audioMuted}
+              onInput={(e) => setAudioVolume(Number((e.currentTarget as HTMLInputElement).value))}
+              class="flex-1 accent-sky-400 cursor-pointer disabled:opacity-40"
+            />
+            <span class="w-10 text-right font-mono text-[11px] text-slate-300">
+              {Math.round(audioVolume * 100)}%
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => onAdvanceLunarTime(0.25)}
+              class="min-h-[34px] rounded-lg border border-indigo-400/50 bg-indigo-500/15 px-3 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+            >
+              Mondzeit +6h
+            </button>
+            <button
+              type="button"
+              onClick={() => onAdvanceLunarTime(0.5)}
+              class="min-h-[34px] rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+            >
+              Tag / Nacht wechseln
+            </button>
+          </div>
         </div>
 
         {/* Control Mode & Sensitivity */}

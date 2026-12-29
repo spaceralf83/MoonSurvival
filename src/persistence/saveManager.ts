@@ -4,8 +4,10 @@ import { DEFAULT_WORLD_SEED } from '../terrain/lunarHeightmap';
 import { createDefaultInventory, sanitizeInventory, type InventoryMap } from '../survival/inventory';
 import { createInitialSuitVitals, type SuitVitals } from '../survival/suitSimulation';
 import { MODULE_CATALOG, type ModuleKind, type PlacedModuleRecord } from '../building/baseCatalog';
+import { INITIAL_LUNAR_CYCLE_PHASE } from '../world/lunarCycle';
+import { DEFAULT_ROVER_SPAWN, type SavedRoverState } from '../vehicle/LunarRoverController';
 
-export const SAVE_SCHEMA_VERSION = 2;
+export const SAVE_SCHEMA_VERSION = 3;
 const DB_NAME = 'moonsurvival-db';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
@@ -33,10 +35,14 @@ export interface MoonSaveData {
   inventory: InventoryMap;
   /** Delta list of depleted deterministic resource node IDs ("cx:cz:idx"). */
   depletedNodeIds: string[];
-  /** Placed lunar base modules persisted in Schema v2 (empty array for v1 imports). */
+  /** Placed lunar base modules persisted in Schema v2+ (empty array for v1 imports). */
   placedModules: PlacedModuleRecord[];
   /** Total stored battery energy across placed base networks. */
   baseStoredEnergy: number;
+  /** Normalized lunar day/night cycle phase in [0, 1) persisted in Schema v3+. */
+  lunarCyclePhase: number;
+  /** Lunar Rover position, battery, and headlight state persisted in Schema v3+. */
+  rover: SavedRoverState;
 }
 
 interface MoonSurvivalDbSchema extends DBSchema {
@@ -110,6 +116,14 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
     new Set(depletedRaw.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length < 64)),
   );
 
+  const rawRover = (obj.rover ?? {}) as Record<string, unknown>;
+  const rawPhase =
+    typeof obj.lunarCyclePhase === 'number' && Number.isFinite(obj.lunarCyclePhase)
+      ? obj.lunarCyclePhase >= 0 && obj.lunarCyclePhase < 1
+        ? obj.lunarCyclePhase
+        : ((obj.lunarCyclePhase % 1) + 1) % 1
+      : INITIAL_LUNAR_CYCLE_PHASE;
+
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     slotId: typeof obj.slotId === 'string' && obj.slotId ? obj.slotId : AUTOSAVE_SLOT_ID,
@@ -141,6 +155,15 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
     depletedNodeIds,
     placedModules: sanitizePlacedModules(obj.placedModules),
     baseStoredEnergy: clampNum(obj.baseStoredEnergy, 0, 0, 1e7),
+    lunarCyclePhase: rawPhase,
+    rover: {
+      x: clampNum(rawRover.x, DEFAULT_ROVER_SPAWN.x, -1e6, 1e6),
+      y: clampNum(rawRover.y, 1.2, -500, 5000),
+      z: clampNum(rawRover.z, DEFAULT_ROVER_SPAWN.z, -1e6, 1e6),
+      yaw: clampNum(rawRover.yaw, DEFAULT_ROVER_SPAWN.yaw, -1e4, 1e4),
+      battery: clampNum(rawRover.battery, 100, 0, 100),
+      headlightsOn: typeof rawRover.headlightsOn === 'boolean' ? rawRover.headlightsOn : true,
+    },
   };
 }
 

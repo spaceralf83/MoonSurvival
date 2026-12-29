@@ -4,6 +4,8 @@ import { QUALITY_PRESETS } from '../config/qualityPresets';
 interface HudOverlayProps {
   onDropCrate: () => void;
   onToggleLamp: () => void;
+  onToggleRover: () => void;
+  onToggleRoverHeadlights: () => void;
   onToggleBuildMode: () => void;
   onToggleInspector: () => void;
   onEmergencyRescue: () => void;
@@ -48,6 +50,8 @@ function VitalBar({
 export function HudOverlay({
   onDropCrate,
   onToggleLamp,
+  onToggleRover,
+  onToggleRoverHeadlights,
   onToggleBuildMode,
   onToggleInspector,
   onEmergencyRescue,
@@ -65,6 +69,12 @@ export function HudOverlay({
   const isMining = useStore((s) => s.isMining);
   const base = useStore((s) => s.base);
   const buildMode = useStore((s) => s.buildMode);
+  const lunarCycle = useStore((s) => s.lunarCycle);
+  const rover = useStore((s) => s.rover);
+  const inRover = useStore((s) => s.inRover);
+  const nearRover = useStore((s) => s.nearRover);
+  const audioMuted = useStore((s) => s.audioMuted);
+  const setAudioMuted = useStore((s) => s.setAudioMuted);
   const notice = useStore((s) => s.notice);
   const quality = useStore((s) => s.quality);
   const touchControlsActive = useStore((s) => s.touchControlsActive);
@@ -80,13 +90,30 @@ export function HudOverlay({
   if (status !== 'ready') return null;
 
   const modalOpen = settingsOpen || inventoryOpen;
-  const cardinal = headingToCardinal(player.headingDeg);
+  const activeHeading = inRover ? rover.headingDeg : player.headingDeg;
+  const activeX = inRover ? rover.x : player.x;
+  const activeY = inRover ? rover.y : player.y;
+  const activeZ = inRover ? rover.z : player.z;
+  const cardinal = headingToCardinal(activeHeading);
   const totalResources = inventory.regolith + inventory.ice + inventory.ore;
+
+  const cycleIcon =
+    lunarCycle.phaseLabel === 'Mondtag'
+      ? '☀'
+      : lunarCycle.phaseLabel === 'Mondnacht'
+        ? '☾'
+        : '◐';
+  const cycleColor =
+    lunarCycle.phaseLabel === 'Mondtag'
+      ? 'text-amber-300'
+      : lunarCycle.phaseLabel === 'Mondnacht'
+        ? 'text-indigo-300'
+        : 'text-sky-300';
 
   return (
     <div class="safe-area-hud fixed inset-0 z-15 flex flex-col justify-between pointer-events-none">
-      {/* Center Crosshair + Resource Vein Target Pill */}
-      {!modalOpen && !suit.incapacitated && (
+      {/* Center Crosshair + Resource Vein Target Pill (hidden while driving Rover) */}
+      {!modalOpen && !suit.incapacitated && !inRover && (
         <div class="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none">
           <span
             class={`h-2 w-2 rounded-full transition-all ${
@@ -139,7 +166,7 @@ export function HudOverlay({
                 MoonSurvival
               </span>
               <span class="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
-                P3
+                P4
               </span>
             </div>
 
@@ -208,6 +235,11 @@ export function HudOverlay({
                 ● {base.playerInBaseSupply ? 'Basis-Habitat-Versorgung aktiv' : 'Lander-Versorgung aktiv'}
               </div>
             )}
+            {inRover && !suit.inSupplyZone && (
+              <div class="pt-0.5 text-[10px] font-medium text-amber-300">
+                ● Rover-Kabinen-Schutz (O₂-Sparmodus)
+              </div>
+            )}
           </div>
 
           {/* Local Lunar Base Power & Oxygen Network Telemetry */}
@@ -239,38 +271,67 @@ export function HudOverlay({
           )}
         </div>
 
-        {/* Center: EVA Compass & Lunar Coordinates */}
-        <div class="hidden sm:flex flex-col items-center rounded-xl border border-slate-700/60 bg-slate-950/70 px-3.5 py-1.5 backdrop-blur-md shadow-lg">
+        {/* Center: EVA/Rover Compass, Coordinates & Lunar Day/Night Clock */}
+        <div class="hidden sm:flex flex-col items-center rounded-xl border border-slate-700/60 bg-slate-950/75 px-3.5 py-1.5 backdrop-blur-md shadow-lg">
           <div class="flex items-center gap-2 text-xs font-mono text-sky-200">
             <span class="font-bold text-sky-400">{cardinal}</span>
-            <span>{String(player.headingDeg).padStart(3, '0')}°</span>
+            <span>{String(activeHeading).padStart(3, '0')}°</span>
             <span class="text-slate-600">·</span>
             <span class="text-slate-300">
-              X {player.x.toFixed(1)} · Z {player.z.toFixed(1)}
+              X {activeX.toFixed(1)} · Z {activeZ.toFixed(1)}
             </span>
             <span class="text-slate-600">·</span>
-            <span class="text-slate-400">H {player.y.toFixed(1)}m</span>
+            <span class="text-slate-400">H {activeY.toFixed(1)}m</span>
           </div>
-          <div class="mt-0.5 text-[10px] font-mono text-slate-400">
-            {player.grounded ? 'Regolith-Kontakt' : '1/6 g Ballistik'} · {player.speed.toFixed(1)} m/s
+          <div class="mt-0.5 flex items-center gap-2 text-[10px] font-mono text-slate-400">
+            <span class={cycleColor}>
+              {cycleIcon} {lunarCycle.phaseLabel} {lunarCycle.clockLabel}
+            </span>
+            <span class="text-slate-600">·</span>
+            <span>Solar {Math.round(lunarCycle.sunlightFactor * 100)}%</span>
+            <span class="text-slate-600">·</span>
+            <span>
+              {inRover
+                ? `Rover ${rover.speedKmh} km/h`
+                : player.grounded
+                  ? `${player.speed.toFixed(1)} m/s`
+                  : '1/6 g Ballistik'}
+            </span>
           </div>
         </div>
 
         {/* Right: Quick Action Controls */}
         <div class="pointer-events-auto flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            onClick={onToggleBuildMode}
-            aria-pressed={buildMode}
-            class={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur-md transition active:scale-95 cursor-pointer ${
-              buildMode
-                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.3)]'
-                : 'border-emerald-500/40 bg-slate-950/80 text-emerald-200 hover:border-emerald-400'
-            }`}
-            title="Basis-Baumodus umschalten (Taste B)"
-          >
-            Bauen {buildMode ? 'AN' : '(B)'}
-          </button>
+          {(nearRover || inRover) && (
+            <button
+              type="button"
+              onClick={onToggleRover}
+              class={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur-md transition active:scale-95 cursor-pointer ${
+                inRover
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.3)]'
+                  : 'border-amber-400/70 bg-slate-950/85 text-amber-200 hover:border-amber-300'
+              }`}
+              title="In den Mond-Rover ein-/aussteigen (Taste V)"
+            >
+              {inRover ? 'Aussteigen (V)' : 'Rover (V)'}
+            </button>
+          )}
+
+          {!inRover && (
+            <button
+              type="button"
+              onClick={onToggleBuildMode}
+              aria-pressed={buildMode}
+              class={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur-md transition active:scale-95 cursor-pointer ${
+                buildMode
+                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.3)]'
+                  : 'border-emerald-500/40 bg-slate-950/80 text-emerald-200 hover:border-emerald-400'
+              }`}
+              title="Basis-Baumodus umschalten (Taste B)"
+            >
+              Bauen {buildMode ? 'AN' : '(B)'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -288,21 +349,37 @@ export function HudOverlay({
 
           <button
             type="button"
-            onClick={onToggleLamp}
+            onClick={inRover ? onToggleRoverHeadlights : onToggleLamp}
             class={`hidden sm:inline-flex items-center min-h-[40px] rounded-xl border px-3 py-2 text-xs font-medium backdrop-blur-md transition active:scale-95 cursor-pointer ${
-              player.lampOn
+              (inRover ? rover.headlightsOn : player.lampOn)
                 ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
                 : 'border-slate-700/70 bg-slate-950/80 text-slate-400 hover:border-slate-500'
             }`}
-            title="Helmlampe umschalten (Taste F)"
+            title="Licht umschalten (Taste F)"
           >
-            Lampe {player.lampOn ? 'AN' : 'AUS'}
+            {inRover
+              ? `Licht ${rover.headlightsOn ? 'AN' : 'AUS'}`
+              : `Lampe ${player.lampOn ? 'AN' : 'AUS'}`}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAudioMuted(!audioMuted)}
+            aria-pressed={!audioMuted}
+            class={`hidden md:inline-flex items-center min-h-[40px] rounded-xl border px-2.5 py-2 text-xs font-medium backdrop-blur-md transition active:scale-95 cursor-pointer ${
+              audioMuted
+                ? 'border-slate-700/70 bg-slate-950/80 text-slate-400'
+                : 'border-sky-500/40 bg-slate-950/80 text-sky-200 hover:border-sky-400'
+            }`}
+            title="Prozedurales Web-Audio stumm-/einschalten"
+          >
+            {audioMuted ? 'Ton AUS' : 'Ton AN'}
           </button>
 
           <button
             type="button"
             onClick={onDropCrate}
-            class="hidden lg:inline-flex items-center min-h-[40px] rounded-xl border border-amber-500/40 bg-slate-950/80 px-3 py-2 text-xs font-medium text-amber-200 backdrop-blur-md transition hover:border-amber-400 hover:bg-slate-900 active:scale-95 cursor-pointer"
+            class="hidden xl:inline-flex items-center min-h-[40px] rounded-xl border border-amber-500/40 bg-slate-950/80 px-3 py-2 text-xs font-medium text-amber-200 backdrop-blur-md transition hover:border-amber-400 hover:bg-slate-900 active:scale-95 cursor-pointer"
             title="Wirft eine Versorgungskiste vor dir ab (1/6 g)"
           >
             + Kiste ({activeBodies})
@@ -333,7 +410,7 @@ export function HudOverlay({
         </div>
       </div>
 
-      {/* Transient Event Toast (Mining pickup, Base placement, Crafting, Save) */}
+      {/* Transient Event Toast */}
       {notice && (
         <div class="fixed bottom-36 left-1/2 -translate-x-1/2 z-25 pointer-events-none">
           <div class="rounded-xl border border-sky-400/50 bg-slate-950/90 px-4 py-1.5 text-xs font-medium text-sky-100 shadow-xl backdrop-blur-md">
@@ -342,31 +419,85 @@ export function HudOverlay({
         </div>
       )}
 
-      {/* Bottom EVA Jetpack Bar + Control Hints (hidden while BuildBar occupies bottom) */}
+      {/* Bottom Bar: Rover Telemetry Dashboard OR EVA Jetpack Bar */}
       {!buildMode && (
         <div class="flex flex-col items-center gap-2">
-          <div class="flex items-center gap-2.5 rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-1.5 backdrop-blur-md">
-            <span class="text-[10px] font-mono uppercase tracking-wider text-sky-300">
-              EVA Jetpack
-            </span>
-            <div class="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
-              <div
-                class={`h-full transition-all duration-150 ${
-                  player.jetpackFuel > 25 ? 'bg-sky-400' : 'bg-amber-400'
+          {inRover ? (
+            <div class="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-amber-400/50 bg-slate-950/85 px-4 py-2 backdrop-blur-md shadow-2xl">
+              <div class="flex items-baseline gap-1.5 font-mono">
+                <span class="text-lg font-bold text-amber-300">{rover.speedKmh}</span>
+                <span class="text-[10px] uppercase text-slate-400">km/h</span>
+              </div>
+
+              <div class="h-5 w-px bg-slate-700/80" />
+
+              <div class="flex items-center gap-2 font-mono text-[11px]">
+                <span class="text-slate-300 uppercase">Rover-Akku</span>
+                <div class="h-2 w-24 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    class={`h-full transition-all duration-150 ${
+                      rover.battery < 20
+                        ? 'bg-rose-500'
+                        : rover.charging
+                          ? 'bg-emerald-400'
+                          : 'bg-amber-400'
+                    }`}
+                    style={{ width: `${rover.battery}%` }}
+                  />
+                </div>
+                <span class={rover.charging ? 'text-emerald-300' : 'text-slate-200'}>
+                  {rover.battery}%{rover.charging ? ' ⚡' : ''}
+                </span>
+              </div>
+
+              <div class="h-5 w-px bg-slate-700/80 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={onToggleRoverHeadlights}
+                class={`min-h-[32px] rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                  rover.headlightsOn
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                    : 'border-slate-700 bg-slate-900 text-slate-400'
                 }`}
-                style={{ width: `${player.jetpackFuel}%` }}
-              />
+              >
+                Scheinwerfer {rover.headlightsOn ? 'AN' : 'AUS'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleRover}
+                class="min-h-[32px] rounded-lg border border-amber-400/70 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 cursor-pointer"
+              >
+                Aussteigen (V)
+              </button>
             </div>
-            <span class="w-8 text-right text-[10px] font-mono text-slate-300">
-              {player.jetpackFuel}%
-            </span>
-          </div>
+          ) : (
+            <div class="flex items-center gap-2.5 rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-1.5 backdrop-blur-md">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-sky-300">
+                EVA Jetpack
+              </span>
+              <div class="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  class={`h-full transition-all duration-150 ${
+                    player.jetpackFuel > 25 ? 'bg-sky-400' : 'bg-amber-400'
+                  }`}
+                  style={{ width: `${player.jetpackFuel}%` }}
+                />
+              </div>
+              <span class="w-8 text-right text-[10px] font-mono text-slate-300">
+                {player.jetpackFuel}%
+              </span>
+            </div>
+          )}
 
           {!touchControlsActive && (
             <div class="rounded-full border border-slate-800/80 bg-slate-950/70 px-3.5 py-1 text-[11px] text-slate-400 backdrop-blur-sm">
-              {pointerLocked
-                ? 'WASD: Gehen · Leertaste: Sprung/Jetpack · LMB/E: Abbauen · B: Basis bauen · I: Inventar · F: Lampe'
-                : 'Klick: Maus-Steuerung · WASD: Bewegen · B: Basis bauen · E: Abbauen · I: Inventar'}
+              {inRover
+                ? 'WASD: Fahren & Lenken · Shift: Boost · Leertaste: Bremse · F: Scheinwerfer · V: Aussteigen'
+                : pointerLocked
+                  ? 'WASD: Gehen · Leertaste: Sprung/Jetpack · LMB/E: Abbauen · B: Basis · V: Rover · I: Inventar · F: Lampe'
+                  : 'Klick: Maus-Steuerung · WASD: Bewegen · B: Basis · V: Rover · E: Abbauen · I: Inventar'}
             </div>
           )}
         </div>

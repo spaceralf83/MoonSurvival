@@ -11,6 +11,12 @@ import type { TargetedResourceNode } from '../world/ResourceNodeManager';
 import type { ModuleKind } from '../building/baseCatalog';
 import { createEmptyBaseSimState, type BaseSimulationState } from '../building/baseSimulation';
 import type { PlacementCandidate } from '../building/snapping';
+import {
+  evaluateLunarCycle,
+  INITIAL_LUNAR_CYCLE_PHASE,
+  type LunarCycleSnapshot,
+} from '../world/lunarCycle';
+import { DEFAULT_ROVER_SPAWN, type RoverTelemetry } from '../vehicle/LunarRoverController';
 
 export interface StorageStatus {
   persisted: boolean | null;
@@ -35,6 +41,10 @@ export interface TelemetrySnapshot {
   selectedModuleKind: ModuleKind;
   buildPreview: PlacementCandidate | null;
   targetedModule: TargetedBaseModuleInfo | null;
+  lunarCycle: LunarCycleSnapshot;
+  rover: RoverTelemetry;
+  inRover: boolean;
+  nearRover: boolean;
 }
 
 export interface GameHudState {
@@ -53,7 +63,7 @@ export interface GameHudState {
   physicsChunks: number;
   player: PlayerTelemetry;
 
-  // Phase 2 & 3 Survival, Mining, Base Building & Persistence state
+  // Phase 2, 3 & 4 Survival, Mining, Base Building, Rover & Lunar Cycle state
   suit: SuitVitals;
   inventory: InventoryMap;
   targetNode: TargetedResourceNode | null;
@@ -63,15 +73,21 @@ export interface GameHudState {
   selectedModuleKind: ModuleKind;
   buildPreview: PlacementCandidate | null;
   targetedModule: TargetedBaseModuleInfo | null;
+  lunarCycle: LunarCycleSnapshot;
+  rover: RoverTelemetry;
+  inRover: boolean;
+  nearRover: boolean;
   inventoryOpen: boolean;
   lastSavedAt: number | null;
   notice: string | null;
 
-  // Cross-device quality, controls & UI state
+  // Cross-device quality, audio, controls & UI state
   quality: QualityLevel;
   controlMode: ControlMode;
   touchControlsActive: boolean;
   lookSensitivity: number;
+  audioMuted: boolean;
+  audioVolume: number;
   pointerLocked: boolean;
   settingsOpen: boolean;
   inspectorOpen: boolean;
@@ -93,6 +109,8 @@ export interface GameHudState {
   setQuality: (quality: QualityLevel) => void;
   setControlMode: (mode: ControlMode) => void;
   setLookSensitivity: (sensitivity: number) => void;
+  setAudioMuted: (muted: boolean) => void;
+  setAudioVolume: (volume: number) => void;
   setPointerLocked: (locked: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
@@ -106,6 +124,8 @@ export interface GameHudState {
 const QUALITY_STORAGE_KEY = 'moonsurvival.quality.v1';
 const CONTROL_STORAGE_KEY = 'moonsurvival.controlMode.v1';
 const SENSITIVITY_STORAGE_KEY = 'moonsurvival.sensitivity.v1';
+const AUDIO_MUTED_STORAGE_KEY = 'moonsurvival.audioMuted.v1';
+const AUDIO_VOLUME_STORAGE_KEY = 'moonsurvival.audioVolume.v1';
 
 function loadSavedQuality(): QualityLevel {
   try {
@@ -138,6 +158,27 @@ function loadSavedSensitivity(): number {
   return 1.0;
 }
 
+function loadSavedAudioMuted(): boolean {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AUDIO_MUTED_STORAGE_KEY) : null;
+    if (raw === 'true') return true;
+  } catch {
+    // Ignore restricted storage access
+  }
+  return false;
+}
+
+function loadSavedAudioVolume(): number {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AUDIO_VOLUME_STORAGE_KEY) : null;
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) return parsed;
+  } catch {
+    // Ignore restricted storage access
+  }
+  return 0.65;
+}
+
 const DEFAULT_PLAYER_TELEMETRY: PlayerTelemetry = {
   x: 0,
   y: 0,
@@ -147,6 +188,19 @@ const DEFAULT_PLAYER_TELEMETRY: PlayerTelemetry = {
   grounded: true,
   jetpackFuel: 100,
   lampOn: true,
+};
+
+const DEFAULT_ROVER_TELEMETRY: RoverTelemetry = {
+  x: DEFAULT_ROVER_SPAWN.x,
+  y: 0,
+  z: DEFAULT_ROVER_SPAWN.z,
+  speedMs: 0,
+  speedKmh: 0,
+  headingDeg: 37,
+  battery: 100,
+  headlightsOn: true,
+  charging: false,
+  occupied: false,
 };
 
 export function createGameStore(initialQuality?: QualityLevel, initialControlMode?: ControlMode) {
@@ -175,6 +229,10 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     selectedModuleKind: 'solar_panel',
     buildPreview: null,
     targetedModule: null,
+    lunarCycle: evaluateLunarCycle(INITIAL_LUNAR_CYCLE_PHASE),
+    rover: DEFAULT_ROVER_TELEMETRY,
+    inRover: false,
+    nearRover: false,
     inventoryOpen: false,
     lastSavedAt: null,
     notice: null,
@@ -183,6 +241,8 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     controlMode,
     touchControlsActive: resolveTouchControlsEnabled(controlMode),
     lookSensitivity: loadSavedSensitivity(),
+    audioMuted: loadSavedAudioMuted(),
+    audioVolume: loadSavedAudioVolume(),
     pointerLocked: false,
     settingsOpen: false,
     inspectorOpen: false,
@@ -217,6 +277,10 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         selectedModuleKind: snapshot.selectedModuleKind,
         buildPreview: snapshot.buildPreview,
         targetedModule: snapshot.targetedModule,
+        lunarCycle: snapshot.lunarCycle,
+        rover: snapshot.rover,
+        inRover: snapshot.inRover,
+        nearRover: snapshot.nearRover,
       }),
     setInventoryOpen: (inventoryOpen) =>
       set((state) => ({
@@ -249,6 +313,23 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         // Ignore persistence errors
       }
       set({ lookSensitivity: clamped });
+    },
+    setAudioMuted: (audioMuted) => {
+      try {
+        localStorage.setItem(AUDIO_MUTED_STORAGE_KEY, String(audioMuted));
+      } catch {
+        // Ignore persistence errors
+      }
+      set({ audioMuted });
+    },
+    setAudioVolume: (volume) => {
+      const clamped = Math.max(0, Math.min(1, Math.round(volume * 100) / 100));
+      try {
+        localStorage.setItem(AUDIO_VOLUME_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore persistence errors
+      }
+      set({ audioVolume: clamped });
     },
     setPointerLocked: (pointerLocked) => set({ pointerLocked }),
     setSettingsOpen: (settingsOpen) =>

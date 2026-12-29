@@ -126,6 +126,28 @@ export class LunarPlayerController {
     this.helmetLamp.setEnabled(enabled);
   }
 
+  /** Keeps astronaut capsule safely parked above the Rover while driving so streaming follows smoothly. */
+  public syncToVehicle(x: number, y: number, z: number): void {
+    this.colliderMesh.position.set(x, y + 3.4, z);
+    this.aggregate.body.setLinearVelocity(Vector3.Zero());
+    this.grounded = true;
+    this.airborneTime = 0;
+  }
+
+  /** Places astronaut cleanly beside the Lunar Rover upon exiting. */
+  public dismountAt(x: number, y: number, z: number, yaw: number): void {
+    const minY = sampleLunarHeight(x, z, this.seed) + CAPSULE_HEIGHT * 0.5 + 0.12;
+    const targetY = Math.max(y, minY);
+    this.colliderMesh.position.set(x, targetY, z);
+    this.aggregate.body.setLinearVelocity(Vector3.Zero());
+    this.yaw = yaw;
+    this.pitch = 0.06;
+    this.grounded = true;
+    this.airborneTime = 0;
+    this.camera.position.set(x, targetY + EYE_OFFSET_Y, z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+
   public update(input: InputFrame, dtSec: number): void {
     const dt = Math.min(Math.max(dtSec, 0.001), 0.1);
 

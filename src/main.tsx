@@ -68,6 +68,22 @@ function handleToggleLamp() {
   sceneController?.toggleHelmetLamp();
 }
 
+function handleToggleRover() {
+  if (sceneController?.toggleRover()) {
+    syncTelemetryNow();
+  }
+}
+
+function handleToggleRoverHeadlights() {
+  sceneController?.toggleRoverHeadlights();
+  syncTelemetryNow();
+}
+
+function handleAdvanceLunarTime(phaseDelta: number) {
+  sceneController?.advanceLunarTime(phaseDelta);
+  syncTelemetryNow();
+}
+
 function handleToggleBuildMode() {
   if (!sceneController) return;
   const next = !gameStore.getState().buildMode;
@@ -184,6 +200,9 @@ if (hudRoot) {
     <App
       onDropCrate={handleDropCrate}
       onToggleLamp={handleToggleLamp}
+      onToggleRover={handleToggleRover}
+      onToggleRoverHeadlights={handleToggleRoverHeadlights}
+      onAdvanceLunarTime={handleAdvanceLunarTime}
       onToggleBuildMode={handleToggleBuildMode}
       onSelectModuleKind={handleSelectModuleKind}
       onRotateBuild={handleRotateBuild}
@@ -206,7 +225,7 @@ if (hudRoot) {
   );
 }
 
-// 4. Boot Babylon.js engine + IndexedDB autosave restore + Phase 3 survival & base loop
+// 4. Boot Babylon.js engine + IndexedDB autosave restore + Phase 4 complete lunar sandbox loop
 async function bootstrapEngine(): Promise<void> {
   const canvas = document.getElementById('render-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
@@ -235,7 +254,10 @@ async function bootstrapEngine(): Promise<void> {
       onNotice: (msg) => showNotice(msg),
     });
 
-    sceneController.setLookSensitivity(gameStore.getState().lookSensitivity);
+    const initialState = gameStore.getState();
+    sceneController.setLookSensitivity(initialState.lookSensitivity);
+    sceneController.setAudioMuted(initialState.audioMuted);
+    sceneController.setAudioVolume(initialState.audioVolume);
 
     if (savedGame) {
       gameStore.getState().setLastSavedAt(savedGame.savedAt);
@@ -246,8 +268,10 @@ async function bootstrapEngine(): Promise<void> {
     syncTelemetryNow();
 
     let lastQuality = effectiveQuality;
-    let lastSensitivity = gameStore.getState().lookSensitivity;
-    let lastPaused = gameStore.getState().settingsOpen || gameStore.getState().inventoryOpen;
+    let lastSensitivity = initialState.lookSensitivity;
+    let lastAudioMuted = initialState.audioMuted;
+    let lastAudioVolume = initialState.audioVolume;
+    let lastPaused = initialState.settingsOpen || initialState.inventoryOpen;
 
     gameStore.subscribe((state) => {
       if (state.quality !== lastQuality) {
@@ -258,6 +282,14 @@ async function bootstrapEngine(): Promise<void> {
       if (state.lookSensitivity !== lastSensitivity) {
         lastSensitivity = state.lookSensitivity;
         sceneController?.setLookSensitivity(state.lookSensitivity);
+      }
+      if (state.audioMuted !== lastAudioMuted) {
+        lastAudioMuted = state.audioMuted;
+        sceneController?.setAudioMuted(state.audioMuted);
+      }
+      if (state.audioVolume !== lastAudioVolume) {
+        lastAudioVolume = state.audioVolume;
+        sceneController?.setAudioVolume(state.audioVolume);
       }
       const paused = state.settingsOpen || state.inventoryOpen;
       if (paused !== lastPaused) {

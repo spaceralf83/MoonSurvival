@@ -7,6 +7,8 @@ interface TouchControlsProps {
   onJumpChange: (held: boolean) => void;
   onMineChange: (held: boolean) => void;
   onToggleLamp: () => void;
+  onToggleRover: () => void;
+  onToggleRoverHeadlights: () => void;
 }
 
 const JOYSTICK_MAX_RADIUS = 44;
@@ -17,12 +19,17 @@ export function TouchControls({
   onJumpChange,
   onMineChange,
   onToggleLamp,
+  onToggleRover,
+  onToggleRoverHeadlights,
 }: TouchControlsProps) {
   const status = useStore((s) => s.status);
   const touchActive = useStore((s) => s.touchControlsActive);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const inventoryOpen = useStore((s) => s.inventoryOpen);
   const lampOn = useStore((s) => s.player.lampOn);
+  const roverHeadlightsOn = useStore((s) => s.rover.headlightsOn);
+  const inRover = useStore((s) => s.inRover);
+  const nearRover = useStore((s) => s.nearRover);
   const targetNode = useStore((s) => s.targetNode);
 
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0, sprinting: false });
@@ -62,6 +69,8 @@ export function TouchControls({
     onMove(0, 0, false);
   };
 
+  const lightActive = inRover ? roverHeadlightsOn : lampOn;
+
   return (
     <div class="fixed inset-0 z-10 pointer-events-none select-none">
       {/* Right-half invisible Touch-Look surface */}
@@ -89,9 +98,9 @@ export function TouchControls({
         }}
       />
 
-      {/* Left Virtual Movement Joystick */}
+      {/* Left Virtual Movement / Rover Steering Joystick */}
       <div
-        aria-label="Bewegungs-Joystick"
+        aria-label={inRover ? 'Rover-Steuerung' : 'Bewegungs-Joystick'}
         class="safe-area-hud fixed bottom-3 left-3 pointer-events-auto touch-none"
       >
         <div
@@ -136,59 +145,71 @@ export function TouchControls({
         </div>
       </div>
 
-      {/* Right Ergonomic EVA Action Buttons */}
+      {/* Right Ergonomic EVA / Rover Action Buttons */}
       <div class="safe-area-hud fixed bottom-4 right-4 z-20 flex flex-col items-end gap-2.5 pointer-events-auto touch-none">
+        {(nearRover || inRover) && (
+          <button
+            type="button"
+            onClick={onToggleRover}
+            class="h-11 min-w-[84px] rounded-2xl border border-amber-400/80 bg-amber-500/25 px-3 text-xs font-semibold text-amber-100 backdrop-blur-md active:scale-95"
+          >
+            {inRover ? 'Aussteigen' : 'Rover'}
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={onToggleLamp}
+          onClick={inRover ? onToggleRoverHeadlights : onToggleLamp}
           class={`h-11 min-w-[72px] rounded-2xl border px-3 text-xs font-semibold backdrop-blur-md active:scale-95 ${
-            lampOn
+            lightActive
               ? 'border-sky-400/80 bg-sky-500/25 text-sky-100'
               : 'border-slate-600/70 bg-slate-950/70 text-slate-300'
           }`}
         >
-          Lampe
+          {inRover ? 'Licht' : 'Lampe'}
         </button>
 
         <div class="flex items-end gap-3">
-          <button
-            type="button"
-            aria-label="Ressourcen abbauen"
-            class={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold uppercase tracking-wide backdrop-blur-md shadow-xl transition ${
-              mineActive
-                ? 'border-amber-300 bg-amber-400/45 text-amber-50 scale-95'
-                : targetNode
-                  ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.45)]'
-                  : 'border-slate-600/70 bg-slate-950/70 text-slate-300'
-            }`}
-            onPointerDown={(e) => {
-              minePointerId.current = e.pointerId;
-              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-              setMineActive(true);
-              onMineChange(true);
-            }}
-            onPointerUp={(e) => {
-              if (e.pointerId === minePointerId.current) {
-                minePointerId.current = null;
-                setMineActive(false);
-                onMineChange(false);
-              }
-            }}
-            onPointerCancel={(e) => {
-              if (e.pointerId === minePointerId.current) {
-                minePointerId.current = null;
-                setMineActive(false);
-                onMineChange(false);
-              }
-            }}
-          >
-            <span>Abbau</span>
-            <span class="text-[8px] font-normal opacity-80">Laser</span>
-          </button>
+          {!inRover && (
+            <button
+              type="button"
+              aria-label="Ressourcen abbauen"
+              class={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold uppercase tracking-wide backdrop-blur-md shadow-xl transition ${
+                mineActive
+                  ? 'border-amber-300 bg-amber-400/45 text-amber-50 scale-95'
+                  : targetNode
+                    ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.45)]'
+                    : 'border-slate-600/70 bg-slate-950/70 text-slate-300'
+              }`}
+              onPointerDown={(e) => {
+                minePointerId.current = e.pointerId;
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                setMineActive(true);
+                onMineChange(true);
+              }}
+              onPointerUp={(e) => {
+                if (e.pointerId === minePointerId.current) {
+                  minePointerId.current = null;
+                  setMineActive(false);
+                  onMineChange(false);
+                }
+              }}
+              onPointerCancel={(e) => {
+                if (e.pointerId === minePointerId.current) {
+                  minePointerId.current = null;
+                  setMineActive(false);
+                  onMineChange(false);
+                }
+              }}
+            >
+              <span>Abbau</span>
+              <span class="text-[8px] font-normal opacity-80">Laser</span>
+            </button>
+          )}
 
           <button
             type="button"
-            aria-label="Sprung und EVA-Jetpack"
+            aria-label={inRover ? 'Rover Handbremse' : 'Sprung und EVA-Jetpack'}
             class={`flex h-18 w-18 flex-col items-center justify-center rounded-full border-2 text-[11px] font-bold uppercase tracking-wider backdrop-blur-md shadow-xl transition ${
               jumpActive
                 ? 'border-amber-300 bg-amber-400/40 text-amber-100 scale-95'
@@ -215,8 +236,10 @@ export function TouchControls({
               }
             }}
           >
-            <span>Sprung</span>
-            <span class="text-[9px] font-normal text-sky-300/80">Jetpack</span>
+            <span>{inRover ? 'Bremse' : 'Sprung'}</span>
+            <span class="text-[9px] font-normal text-sky-300/80">
+              {inRover ? 'Stopp' : 'Jetpack'}
+            </span>
           </button>
         </div>
       </div>

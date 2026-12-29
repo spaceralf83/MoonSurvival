@@ -29,6 +29,10 @@ export interface SuitStepContext {
   isSprinting: boolean;
   /** True when inside the supply radius of a powered & oxygenated Habitat or Airlock. */
   inBaseSupply?: boolean;
+  /** Solar irradiance factor in [0, 1] from lunar day/night cycle (1 = full day, 0 = lunar night). */
+  sunlightFactor?: number;
+  /** True while driving inside the Lunar Exploration Rover (reduces O2 drain & shields thermal extremes). */
+  inRover?: boolean;
 }
 
 export const LANDER_SUPPLY_RADIUS = 5.4;
@@ -51,16 +55,22 @@ export function createInitialSuitVitals(): SuitVitals {
 
 /**
  * Computes realistic-feeling lunar surface ambient temperature based on crater depth
- * (sunlit highlands/plains are hot ~+88 °C; deep shadowed crater bowls plunge down to -125 °C).
+ * and solar irradiance: sunlit plains reach ~+95 °C during lunar day, deep shadowed
+ * craters drop to -125 °C, and full lunar night plunges the whole surface to ~-165 °C.
  */
-export function computeLunarAmbientTemp(craterDelta: number): number {
+export function computeLunarAmbientTemp(craterDelta: number, sunlightFactor = 1.0): number {
+  const sun = clamp(sunlightFactor, 0, 1);
+  let dayTemp: number;
   if (craterDelta < -0.35) {
-    // Transition smoothly into freezing shadowed crater floor
     const shadowT = clamp((-craterDelta - 0.35) / 2.2, 0, 1);
-    return Math.round((78 - shadowT * 205) * 10) / 10;
+    dayTemp = 78 - shadowT * 205;
+  } else {
+    dayTemp = 78 + clamp(craterDelta, 0, 1.5) * 14;
   }
-  const sunlit = 78 + clamp(craterDelta, 0, 1.5) * 14;
-  return Math.round(sunlit * 10) / 10;
+
+  const nightTemp = -155 + clamp(craterDelta, -2.5, 0) * 8;
+  const blended = nightTemp + (dayTemp - nightTemp) * sun;
+  return Math.round(blended * 10) / 10;
 }
 
 /**
@@ -68,41 +78,46 @@ export function computeLunarAmbientTemp(craterDelta: number): number {
  */
 export function stepSuitSimulation(prev: SuitVitals, ctx: SuitStepContext): SuitVitals {
   const dt = clamp(ctx.dtSec, 0, 0.25);
+  const sunlight = clamp(ctx.sunlightFactor ?? 1.0, 0, 1);
   const inSupplyZone = ctx.distanceToLander <= LANDER_SUPPLY_RADIUS || Boolean(ctx.inBaseSupply);
-  const ambientTempC = computeLunarAmbientTemp(ctx.craterDelta);
+  const inRover = Boolean(ctx.inRover);
+  const ambientTempC = computeLunarAmbientTemp(ctx.craterDelta, sunlight);
 
   if (prev.incapacitated) {
     return { ...prev, inSupplyZone, ambientTempC };
   }
 
-  // 1. Oxygen: steady EVA consumption outside, fast recharge on the Lander Supply Pad
+  // 1. Oxygen: steady EVA consumption outside (75% reduced inside Rover), fast recharge at Lander/Habitat
   let oxygen = prev.oxygen;
   if (inSupplyZone) {
     oxygen = clamp(oxygen + 22 * dt, 0, 100);
   } else {
-    const o2Drain = 0.42 + (ctx.isSprinting ? 0.28 : 0) + (ctx.isMining ? 0.14 : 0);
+    const baseO2 = inRover ? 0.11 : 0.42;
+    const o2Drain = baseO2 + (ctx.isSprinting && !inRover ? 0.28 : 0) + (ctx.isMining ? 0.14 : 0);
     oxygen = clamp(oxygen - o2Drain * dt, 0, 100);
   }
 
-  // 2. Power: life-support thermal loop + helmet lamp + mining laser vs Lander/solar recharge
+  // 2. Power: life-support thermal loop + helmet lamp + mining laser vs Lander/solar/Rover recharge
   let power = prev.power;
-  const thermalLoad = Math.abs(ambientTempC - 21) / 140; // Higher thermal load in freezing craters
+  const thermalLoad = Math.abs(ambientTempC - 21) / 140;
   if (inSupplyZone) {
     const netRecharge = 24 - (ctx.isMining ? 1.5 : 0);
     power = clamp(power + netRecharge * dt, 0, 100);
+  } else if (inRover) {
+    // Rover dock gently tops up EVA suit battery & shields thermal load
+    power = clamp(power + 2.5 * dt, 0, 100);
   } else {
-    const baseDrain = 0.18 + thermalLoad * 0.22;
+    const baseDrain = 0.18 + thermalLoad * 0.24;
     const lampDrain = ctx.lampOn ? 0.28 : 0;
     const miningDrain = ctx.isMining ? 1.65 : 0;
-    // Small passive EVA shoulder solar trickle when on sunlit surface (outside deep cold craters)
-    const solarTrickle = ambientTempC > 25 ? 0.24 : 0;
+    const solarTrickle = ambientTempC > 25 ? 0.24 * sunlight : 0;
     power = clamp(power + (solarTrickle - baseDrain - lampDrain - miningDrain) * dt, 0, 100);
   }
 
-  // 3. Internal Suit Temperature: active thermal regulation to 21 °C while power > 0 or on Lander
+  // 3. Internal Suit Temperature: active thermal regulation to 21 °C while powered, in Rover, or at Base
   let suitTempC = prev.suitTempC;
-  const targetTemp = inSupplyZone || power > 0.5 ? 21.0 : ambientTempC;
-  const thermalRate = inSupplyZone ? 2.4 : power > 0.5 ? 0.85 : 0.08;
+  const targetTemp = inSupplyZone || inRover || power > 0.5 ? 21.0 : ambientTempC;
+  const thermalRate = inSupplyZone || inRover ? 2.4 : power > 0.5 ? 0.85 : 0.08;
   suitTempC += (targetTemp - suitTempC) * Math.min(1, thermalRate * dt);
   suitTempC = Math.round(suitTempC * 10) / 10;
 

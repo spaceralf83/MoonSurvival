@@ -63,6 +63,17 @@ import {
 } from '../building/baseSimulation';
 import type { PlacementCandidate } from '../building/snapping';
 import { BaseBuildingManager } from '../building/BaseBuildingManager';
+import {
+  advanceLunarPhase,
+  evaluateLunarCycle,
+  INITIAL_LUNAR_CYCLE_PHASE,
+  type LunarCycleSnapshot,
+} from '../world/lunarCycle';
+import {
+  LunarRoverController,
+  type RoverTelemetry,
+} from '../vehicle/LunarRoverController';
+import { LunarAudioEngine } from '../audio/LunarAudioEngine';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -172,6 +183,10 @@ export interface MoonSceneStats {
   selectedModuleKind: ModuleKind;
   buildPreview: PlacementCandidate | null;
   targetedModule: TargetedBaseModuleInfo | null;
+  lunarCycle: LunarCycleSnapshot;
+  rover: RoverTelemetry;
+  inRover: boolean;
+  nearRover: boolean;
 }
 
 export interface MoonSceneCallbacks {
@@ -186,8 +201,13 @@ export interface MoonSceneController {
   applyQuality: (quality: QualityLevel) => void;
   setInputEnabled: (enabled: boolean) => void;
   setLookSensitivity: (sensitivity: number) => void;
+  setAudioMuted: (muted: boolean) => void;
+  setAudioVolume: (volume: number) => void;
   dropSupplyCrate: () => void;
   toggleHelmetLamp: () => void;
+  toggleRover: () => boolean;
+  toggleRoverHeadlights: () => void;
+  advanceLunarTime: (phaseDelta: number) => void;
   setBuildMode: (active: boolean) => void;
   selectModuleKind: (kind: ModuleKind) => void;
   rotateBuildGhost: () => void;
@@ -206,12 +226,14 @@ export interface MoonSceneController {
 }
 
 /**
- * Phase 3 Lunar Survival & Modular Base-Building Scene:
+ * Phase 4 Complete Lunar Survival Sandbox Scene:
  * - Procedural Web Worker heightmap terrain + multi-scale craters + basalt rocks
  * - Deterministic resource veins (Regolith, Crater Ice, Ilmenite Ore) + 3D EVA Mining Laser
- * - Modular base building with magnetic socket snapping, ghost preview, Havok colliders & conduit links
- * - Local power/battery/O2 base network simulation + Base Crafting Station recipes
- * - EVA suit survival simulation + Schema v2 IndexedDB / .moonsave persistence
+ * - Modular base building with magnetic socket snapping, ghost preview, Havok colliders & 3D conduits
+ * - Local power/battery/O2 base network simulation coupled to dynamic Lunar Day/Night solar cycle
+ * - Havok 4x4 Lunar Rover with headlights, solar/base battery charging & chase camera
+ * - 100% offline procedural Web Audio API soundscape (vacuum vs. Rover vs. pressurized Habitat)
+ * - Schema v3 IndexedDB & `.moonsave` gzip persistence
  */
 export async function createMoonScene(
   engine: AbstractEngine,
@@ -324,14 +346,16 @@ export async function createMoonScene(
 
   rebuildShadows(initialQuality);
 
-  // 6. Terrain chunks, resource veins & modular base building manager
+  // 6. Terrain chunks, resource veins, modular base building, Lunar Rover & procedural Web Audio
   const terrain = new TerrainChunkManager(scene, initialQuality, shadowGen, worldSeed);
   terrain.ensureSpawnChunkReady();
 
   const resources = new ResourceNodeManager(scene, worldSeed, initialSave?.depletedNodeIds ?? []);
   const building = new BaseBuildingManager(scene, shadowGen, worldSeed);
+  const rover = new LunarRoverController(scene, shadowGen, worldSeed);
+  const audio = new LunarAudioEngine();
 
-  // 7. Survival, Inventory, Build Mode & Base Network simulation state
+  // 7. Survival, Inventory, Build Mode, Lunar Cycle, Rover & Base Network state
   let suit: SuitVitals = createInitialSuitVitals();
   let inventory: InventoryMap = createDefaultInventory();
   let playTimeSec = 0;
@@ -347,6 +371,26 @@ export async function createMoonScene(
   let baseStoredEnergy = 0;
   let lastLinkHash = '';
 
+  let lunarCyclePhase = initialSave?.lunarCyclePhase ?? INITIAL_LUNAR_CYCLE_PHASE;
+  let cycleSnapshot: LunarCycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
+  let inRover = false;
+
+  const applyCycleLighting = (anchorX: number, anchorY: number, anchorZ: number) => {
+    sunDirection.set(
+      cycleSnapshot.sunDirection.x,
+      cycleSnapshot.sunDirection.y,
+      cycleSnapshot.sunDirection.z,
+    );
+    sunLight.direction.copyFrom(sunDirection);
+    sunLight.position.set(
+      anchorX - sunDirection.x * 48,
+      anchorY - sunDirection.y * 48,
+      anchorZ - sunDirection.z * 48,
+    );
+    sunLight.intensity = cycleSnapshot.sunIntensity;
+    earthshine.intensity = cycleSnapshot.earthshineIntensity;
+  };
+
   const syncBaseConduits = (force = false) => {
     const hash = `${baseSim.links.length}:${baseSim.anyPowered ? 1 : 0}:${baseSim.totalModules}`;
     if (force || hash !== lastLinkHash) {
@@ -356,7 +400,17 @@ export async function createMoonScene(
   };
 
   const applySaveSnapshot = (save: MoonSaveData) => {
+    if (inRover) {
+      rover.setOccupied(false);
+      scene.activeCamera = player.camera;
+      inRover = false;
+    }
+
     player.restoreState(save.player);
+    rover.restoreState(save.rover);
+    lunarCyclePhase = save.lunarCyclePhase;
+    cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
+
     suit = {
       ...createInitialSuitVitals(),
       oxygen: save.suit.oxygen,
@@ -379,8 +433,10 @@ export async function createMoonScene(
       playerX: p.x,
       playerZ: p.z,
       dtSec: 0,
+      sunlightFactor: cycleSnapshot.sunlightFactor,
     });
     syncBaseConduits(true);
+    applyCycleLighting(p.x, p.y, p.z);
   };
 
   if (initialSave) {
@@ -389,6 +445,7 @@ export async function createMoonScene(
     const spawnPos = player.getPosition();
     terrain.update(spawnPos.x, spawnPos.z, true);
     resources.updateStreaming(spawnPos.x, spawnPos.z, true);
+    applyCycleLighting(spawnPos.x, spawnPos.y, spawnPos.z);
   }
 
   // 8. Interactive Havok 1/6 g supply crates
@@ -435,16 +492,21 @@ export async function createMoonScene(
   spawnCrateAt(0.1, padGroundY + 7.6, 0.9);
 
   const dropSupplyCrate = () => {
-    const p = player.getPosition();
-    const forward = player.camera.getDirection(Vector3.Forward());
-    const dropX = p.x + forward.x * 3.8;
-    const dropZ = p.z + forward.z * 3.8;
+    const activeCam = inRover ? rover.camera : player.camera;
+    const p = inRover ? rover.getPosition() : player.getPosition();
+    const forward = activeCam.getDirection(Vector3.Forward());
+    const dropX = p.x + forward.x * 4.5;
+    const dropZ = p.z + forward.z * 4.5;
     const groundY = sampleLunarHeight(dropX, dropZ, worldSeed);
     spawnCrateAt(dropX, Math.max(p.y + 4.2, groundY + 5.5), dropZ);
   };
 
   // Build Mode actions
   const setBuildMode = (active: boolean) => {
+    if (active && inRover) {
+      callbacks.onNotice?.('Verlasse zuerst den Mond-Rover (Taste V), um Module zu bauen.');
+      return;
+    }
     buildMode = active;
     if (!active) {
       building.hideGhost();
@@ -454,6 +516,10 @@ export async function createMoonScene(
   };
 
   const selectModuleKind = (kind: ModuleKind) => {
+    if (inRover) {
+      callbacks.onNotice?.('Verlasse zuerst den Mond-Rover (Taste V), um Module zu bauen.');
+      return;
+    }
     selectedModuleKind = kind;
     if (!buildMode) {
       buildMode = true;
@@ -465,7 +531,7 @@ export async function createMoonScene(
   };
 
   const placeCurrentGhost = (): boolean => {
-    if (!buildMode || !buildPreview) return false;
+    if (!buildMode || !buildPreview || inRover) return false;
     if (!buildPreview.valid) {
       callbacks.onNotice?.(buildPreview.reason ?? 'Hier nicht platzierbar.');
       return false;
@@ -493,9 +559,11 @@ export async function createMoonScene(
       playerX: p.x,
       playerZ: p.z,
       dtSec: 0,
+      sunlightFactor: cycleSnapshot.sunlightFactor,
     });
     baseStoredEnergy = baseSim.storedEnergy;
     syncBaseConduits(true);
+    audio.playBuildChime(false);
 
     const def = MODULE_CATALOG[placed.kind];
     callbacks.onNotice?.(
@@ -507,7 +575,7 @@ export async function createMoonScene(
   };
 
   const dismantleTargetedModule = (): boolean => {
-    if (!buildMode || !targetedModule) return false;
+    if (!buildMode || !targetedModule || inRover) return false;
     const removed = building.removeModule(targetedModule.id);
     if (!removed) return false;
 
@@ -519,19 +587,67 @@ export async function createMoonScene(
       playerX: p.x,
       playerZ: p.z,
       dtSec: 0,
+      sunlightFactor: cycleSnapshot.sunlightFactor,
     });
     baseStoredEnergy = baseSim.storedEnergy;
     syncBaseConduits(true);
+    audio.playBuildChime(true);
 
     callbacks.onNotice?.(`${MODULE_CATALOG[removed.kind].name} zurückgebaut (100 % erstattet).`);
     targetedModule = null;
     return true;
   };
 
+  // Lunar Rover actions
+  const toggleRover = (): boolean => {
+    if (inRover) {
+      rover.setOccupied(false);
+      const exit = rover.getExitPosition();
+      player.dismountAt(exit.x, exit.y, exit.z, exit.yaw);
+      scene.activeCamera = player.camera;
+      inRover = false;
+      audio.playBuildChime(true);
+      callbacks.onNotice?.('Mond-Rover verlassen.');
+      return true;
+    }
+
+    if (suit.incapacitated) return false;
+    const p = player.getPosition();
+    if (!rover.isNearPosition(p.x, p.z)) {
+      callbacks.onNotice?.('Geh näher an den Mond-Rover heran, um einzusteigen.');
+      return false;
+    }
+
+    setBuildMode(false);
+    targetNode = null;
+    isMiningNow = false;
+    resources.updateMining(false, null, beamOrigin, 0);
+
+    rover.setOccupied(true);
+    scene.activeCamera = rover.camera;
+    inRover = true;
+    audio.playBuildChime(false);
+    callbacks.onNotice?.('Mond-Rover bemannt — WASD: Fahren · Shift: Boost · F: Scheinwerfer · V: Aussteigen');
+    return true;
+  };
+
+  const toggleRoverHeadlights = () => {
+    rover.toggleHeadlights();
+  };
+
+  const advanceLunarTime = (phaseDelta: number) => {
+    lunarCyclePhase = (((lunarCyclePhase + phaseDelta) % 1) + 1) % 1;
+    cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
+    const anchor = inRover ? rover.getPosition() : player.getPosition();
+    applyCycleLighting(anchor.x, anchor.y, anchor.z);
+    callbacks.onNotice?.(`Mondzeit: ${cycleSnapshot.clockLabel} (${cycleSnapshot.phaseLabel})`);
+  };
+
   const useConsumable = (item: 'o2_canister' | 'battery_cell'): boolean => {
     const nextInv = consumeItem(inventory, item, 1);
     if (!nextInv) return false;
     inventory = nextInv;
+    audio.playPickupChime();
     if (item === 'o2_canister') {
       suit = { ...suit, oxygen: Math.min(100, Math.round((suit.oxygen + 45) * 100) / 100) };
       callbacks.onNotice?.('O₂-Kanister genutzt (+45 % Sauerstoff)');
@@ -552,12 +668,18 @@ export async function createMoonScene(
     const nextInv = applyRecipe(inventory, recipe);
     if (!nextInv) return false;
     inventory = nextInv;
+    audio.playPickupChime();
     const outDef = ITEM_CATALOG[recipe.output.item];
     callbacks.onNotice?.(`Hergestellt: +${recipe.output.count} ${outDef.name}`);
     return true;
   };
 
   const emergencyRescue = () => {
+    if (inRover) {
+      rover.setOccupied(false);
+      scene.activeCamera = player.camera;
+      inRover = false;
+    }
     player.respawnAtLander();
     suit = createInitialSuitVitals();
     const p = player.getPosition();
@@ -567,7 +689,15 @@ export async function createMoonScene(
   };
 
   const resetWorldState = () => {
+    if (inRover) {
+      rover.setOccupied(false);
+      scene.activeCamera = player.camera;
+      inRover = false;
+    }
     player.respawnAtLander();
+    rover.resetAtLander();
+    lunarCyclePhase = INITIAL_LUNAR_CYCLE_PHASE;
+    cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
     suit = createInitialSuitVitals();
     inventory = createDefaultInventory();
     playTimeSec = 0;
@@ -580,33 +710,47 @@ export async function createMoonScene(
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds([], p.x, p.z);
+    applyCycleLighting(p.x, p.y, p.z);
     callbacks.onNotice?.('Neue Mond-Mission gestartet.');
   };
 
-  const buildSaveSnapshot = (): MoonSaveData => ({
-    schemaVersion: SAVE_SCHEMA_VERSION,
-    slotId: AUTOSAVE_SLOT_ID,
-    saveName: 'Mond-Mission',
-    worldSeed,
-    savedAt: Date.now(),
-    playTimeSec: Math.round(playTimeSec),
-    player: player.getSaveState(),
-    suit: {
-      oxygen: suit.oxygen,
-      power: suit.power,
-      suitTempC: suit.suitTempC,
-      health: suit.health,
-    },
-    inventory: { ...inventory },
-    depletedNodeIds: resources.getDepletedNodeIds(),
-    placedModules: building.getRecords(),
-    baseStoredEnergy: Math.round(baseStoredEnergy * 100) / 100,
-  });
+  const buildSaveSnapshot = (): MoonSaveData => {
+    const savedPlayer = player.getSaveState();
+    if (inRover) {
+      const exit = rover.getExitPosition();
+      savedPlayer.x = Math.round(exit.x * 100) / 100;
+      savedPlayer.y = Math.round(exit.y * 100) / 100;
+      savedPlayer.z = Math.round(exit.z * 100) / 100;
+      savedPlayer.yaw = Math.round(exit.yaw * 1000) / 1000;
+    }
+    return {
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      slotId: AUTOSAVE_SLOT_ID,
+      saveName: 'Mond-Mission',
+      worldSeed,
+      savedAt: Date.now(),
+      playTimeSec: Math.round(playTimeSec),
+      player: savedPlayer,
+      suit: {
+        oxygen: suit.oxygen,
+        power: suit.power,
+        suitTempC: suit.suitTempC,
+        health: suit.health,
+      },
+      inventory: { ...inventory },
+      depletedNodeIds: resources.getDepletedNodeIds(),
+      placedModules: building.getRecords(),
+      baseStoredEnergy: Math.round(baseStoredEnergy * 100) / 100,
+      lunarCyclePhase: Math.round(lunarCyclePhase * 10000) / 10000,
+      rover: rover.getSaveState(),
+    };
+  };
 
   const applyQuality = (quality: QualityLevel) => {
     rebuildShadows(quality);
     terrain.applyQuality(quality, shadowGen);
     building.setShadowGenerator(shadowGen);
+    rover.setShadowGenerator(shadowGen);
   };
 
   let inspectorVisible = false;
@@ -639,121 +783,173 @@ export async function createMoonScene(
     if (frameInput.toggleInventoryJustPressed) {
       callbacks.onInventoryToggle?.();
     }
-    if (frameInput.toggleBuildJustPressed && !suit.incapacitated) {
-      setBuildMode(!buildMode);
-    }
-    if (frameInput.selectBuildSlot !== null && !suit.incapacitated) {
-      const kind = MODULE_ORDER[frameInput.selectBuildSlot];
-      if (kind) selectModuleKind(kind);
-    }
-    if (buildMode && frameInput.rotateBuildJustPressed) {
-      rotateBuildGhost();
+    if (frameInput.toggleVehicleJustPressed) {
+      toggleRover();
     }
 
+    if (!inRover) {
+      if (frameInput.toggleBuildJustPressed && !suit.incapacitated) {
+        setBuildMode(!buildMode);
+      }
+      if (frameInput.selectBuildSlot !== null && !suit.incapacitated) {
+        const kind = MODULE_ORDER[frameInput.selectBuildSlot];
+        if (kind) selectModuleKind(kind);
+      }
+      if (buildMode && frameInput.rotateBuildJustPressed) {
+        rotateBuildGhost();
+      }
+    }
+
+    // Advance dynamic Lunar Day/Night solar cycle
     if (!suit.incapacitated) {
       playTimeSec += dtSec;
-      player.update(frameInput, dtSec);
+      lunarCyclePhase = advanceLunarPhase(lunarCyclePhase, dtSec);
+      cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
     }
 
-    const p = player.getPosition();
-    terrain.update(p.x, p.z);
-    resources.updateStreaming(p.x, p.z);
+    // Check whether Rover sits near Lander or powered Base supply for rapid charging
+    const roverPosBefore = rover.getPosition();
+    const roverNearPower =
+      Math.hypot(roverPosBefore.x, roverPosBefore.z) <= 18 || baseSim.playerInBaseSupply;
 
-    player.camera.getDirectionToRef(Vector3.Forward(), rayForward);
-    player.camera.getDirectionToRef(Vector3.Right(), rayRight);
-
-    // Build Mode ghost & placement vs Mining Mode resource laser
-    if (buildMode && !suit.incapacitated) {
-      targetNode = null;
-      isMiningNow = false;
-      resources.updateMining(false, null, beamOrigin, dtSec);
-
-      buildPreview = building.updateGhost({
-        active: true,
-        kind: selectedModuleKind,
-        cameraPos: player.camera.position,
-        cameraForward: rayForward,
-        playerX: p.x,
-        playerZ: p.z,
-        manualRotationY,
-        canAfford: canAffordModule(inventory, selectedModuleKind),
-      });
-
-      const aimedMod = building.findTargetedModule(player.camera.position, rayForward);
-      targetedModule = aimedMod
-        ? { id: aimedMod.id, kind: aimedMod.kind, name: MODULE_CATALOG[aimedMod.kind].name }
-        : null;
-
-      if (frameInput.primaryClickJustPressed) {
-        placeCurrentGhost();
-      }
-      if (frameInput.dismantleJustPressed) {
-        dismantleTargetedModule();
+    if (!suit.incapacitated) {
+      if (inRover) {
+        rover.update(frameInput, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
+        const rPos = rover.getPosition();
+        player.syncToVehicle(rPos.x, rPos.y, rPos.z);
+      } else {
+        player.update(frameInput, dtSec);
+        rover.update(null, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
       }
     } else {
+      rover.update(null, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
+    }
+
+    const anchorPos = inRover ? rover.getPosition() : player.getPosition();
+    terrain.update(anchorPos.x, anchorPos.z);
+    resources.updateStreaming(anchorPos.x, anchorPos.z);
+
+    // Build Mode ghost & placement vs Mining Mode resource laser (only on EVA foot)
+    if (inRover) {
       building.hideGhost();
       buildPreview = null;
       targetedModule = null;
+      targetNode = null;
+      isMiningNow = false;
+      resources.updateMining(false, null, beamOrigin, dtSec);
+    } else {
+      player.camera.getDirectionToRef(Vector3.Forward(), rayForward);
+      player.camera.getDirectionToRef(Vector3.Right(), rayRight);
 
-      targetNode = suit.incapacitated
-        ? null
-        : resources.findTargetedNode(player.camera.position, rayForward);
+      if (buildMode && !suit.incapacitated) {
+        targetNode = null;
+        isMiningNow = false;
+        resources.updateMining(false, null, beamOrigin, dtSec);
 
-      const canFireLaser =
-        !suit.incapacitated && frameInput.mineHeld && targetNode !== null && suit.power > 0.5;
-      isMiningNow = canFireLaser;
+        buildPreview = building.updateGhost({
+          active: true,
+          kind: selectedModuleKind,
+          cameraPos: player.camera.position,
+          cameraForward: rayForward,
+          playerX: anchorPos.x,
+          playerZ: anchorPos.z,
+          manualRotationY,
+          canAfford: canAffordModule(inventory, selectedModuleKind),
+        });
 
-      beamOrigin
-        .copyFrom(player.camera.position)
-        .addInPlaceFromFloats(rayRight.x * 0.34, rayRight.y * 0.34 - 0.24, rayRight.z * 0.34)
-        .addInPlaceFromFloats(rayForward.x * 0.45, rayForward.y * 0.45, rayForward.z * 0.45);
+        const aimedMod = building.findTargetedModule(player.camera.position, rayForward);
+        targetedModule = aimedMod
+          ? { id: aimedMod.id, kind: aimedMod.kind, name: MODULE_CATALOG[aimedMod.kind].name }
+          : null;
 
-      const harvest = resources.updateMining(canFireLaser, targetNode, beamOrigin, dtSec);
-      if (harvest) {
-        inventory = addItem(inventory, harvest.kind, harvest.amount);
-        const itemDef = ITEM_CATALOG[harvest.kind];
-        callbacks.onNotice?.(`+${harvest.amount} ${itemDef.name} abgebaut`);
+        if (frameInput.primaryClickJustPressed) {
+          placeCurrentGhost();
+        }
+        if (frameInput.dismantleJustPressed) {
+          dismantleTargetedModule();
+        }
+      } else {
+        building.hideGhost();
+        buildPreview = null;
+        targetedModule = null;
+
+        targetNode = suit.incapacitated
+          ? null
+          : resources.findTargetedNode(player.camera.position, rayForward);
+
+        const canFireLaser =
+          !suit.incapacitated && frameInput.mineHeld && targetNode !== null && suit.power > 0.5;
+        isMiningNow = canFireLaser;
+
+        beamOrigin
+          .copyFrom(player.camera.position)
+          .addInPlaceFromFloats(rayRight.x * 0.34, rayRight.y * 0.34 - 0.24, rayRight.z * 0.34)
+          .addInPlaceFromFloats(rayForward.x * 0.45, rayForward.y * 0.45, rayForward.z * 0.45);
+
+        const harvest = resources.updateMining(canFireLaser, targetNode, beamOrigin, dtSec);
+        if (harvest) {
+          inventory = addItem(inventory, harvest.kind, harvest.amount);
+          audio.playPickupChime();
+          const itemDef = ITEM_CATALOG[harvest.kind];
+          callbacks.onNotice?.(`+${harvest.amount} ${itemDef.name} abgebaut`);
+        }
       }
     }
 
-    // Step Local Base Power & Oxygen Network Simulation
+    // Step Local Base Power & Oxygen Network Simulation coupled to Lunar Day/Night solar output!
     baseSim = stepBaseSimulation({
       prevStoredEnergy: baseStoredEnergy,
       modules: building.getRecords(),
-      playerX: p.x,
-      playerZ: p.z,
+      playerX: anchorPos.x,
+      playerZ: anchorPos.z,
       dtSec,
-      sunlightFactor: 1.0,
+      sunlightFactor: cycleSnapshot.sunlightFactor,
     });
     baseStoredEnergy = baseSim.storedEnergy;
     syncBaseConduits(false);
 
-    // Step EVA Suit Survival Simulation (incorporating powered base life-support zones!)
-    const surface = sampleLunarSurface(p.x, p.z, worldSeed);
-    const distToLander = Math.hypot(p.x, p.z);
+    // Step EVA Suit Survival Simulation (incorporating Lunar Night thermal drop, Base & Rover shelter!)
+    const surface = sampleLunarSurface(anchorPos.x, anchorPos.z, worldSeed);
+    const distToLander = Math.hypot(anchorPos.x, anchorPos.z);
     const playerStats = player.getTelemetry();
+    const roverStats = rover.getTelemetry();
 
     suit = stepSuitSimulation(suit, {
       dtSec,
       distanceToLander: distToLander,
       craterDelta: surface.craterDelta,
-      lampOn: playerStats.lampOn,
+      lampOn: !inRover && playerStats.lampOn,
       isMining: isMiningNow,
       isSprinting:
-        frameInput.sprint && (Math.abs(frameInput.moveX) > 0.1 || Math.abs(frameInput.moveZ) > 0.1),
+        !inRover &&
+        frameInput.sprint &&
+        (Math.abs(frameInput.moveX) > 0.1 || Math.abs(frameInput.moveZ) > 0.1),
       inBaseSupply: baseSim.playerInBaseSupply,
+      sunlightFactor: cycleSnapshot.sunlightFactor,
+      inRover,
     });
 
     if (suit.power <= 0.1 && playerStats.lampOn) {
       player.setLampEnabled(false);
     }
 
-    skyRoot.position.set(p.x, p.y, p.z);
-    sunLight.position.set(
-      p.x - sunDirection.x * 48,
-      p.y - sunDirection.y * 48,
-      p.z - sunDirection.z * 48,
-    );
+    // Update procedural Web Audio soundscape
+    const jetpackActive =
+      !inRover && !playerStats.grounded && frameInput.jumpHeld && playerStats.jetpackFuel > 1;
+    audio.update({
+      dtSec,
+      inSupplyZone: suit.inSupplyZone,
+      isGrounded: playerStats.grounded,
+      playerSpeed: playerStats.speed,
+      jetpackActive,
+      isMining: isMiningNow,
+      inRover,
+      roverSpeed: roverStats.speedMs,
+      lowVitalWarning: !suit.incapacitated && (suit.oxygen < 22 || suit.power < 18),
+    });
+
+    skyRoot.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+    applyCycleLighting(anchorPos.x, anchorPos.y, anchorPos.z);
 
     scene.render();
   };
@@ -764,8 +960,13 @@ export async function createMoonScene(
     applyQuality,
     setInputEnabled: (enabled) => input.setEnabled(enabled),
     setLookSensitivity: (sensitivity) => input.setSensitivity(sensitivity),
+    setAudioMuted: (muted) => audio.setMuted(muted),
+    setAudioVolume: (volume) => audio.setVolume(volume),
     dropSupplyCrate,
     toggleHelmetLamp: () => input.triggerLampToggle(),
+    toggleRover,
+    toggleRoverHeadlights,
+    advanceLunarTime,
     setBuildMode,
     selectModuleKind,
     rotateBuildGhost,
@@ -781,6 +982,7 @@ export async function createMoonScene(
     stepAndRender,
     getStats: () => {
       const chunkStats = terrain.getStats();
+      const pPos = player.getPosition();
       return {
         fps: Math.round(engine.getFps()),
         drawCalls: scene.getActiveMeshes().length,
@@ -798,10 +1000,16 @@ export async function createMoonScene(
         selectedModuleKind,
         buildPreview,
         targetedModule,
+        lunarCycle: cycleSnapshot,
+        rover: rover.getTelemetry(),
+        inRover,
+        nearRover: !inRover && rover.isNearPosition(pPos.x, pPos.z),
       };
     },
     dispose: () => {
+      audio.dispose();
       input.dispose();
+      rover.dispose();
       player.dispose();
       building.dispose();
       resources.dispose();

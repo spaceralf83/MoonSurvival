@@ -244,6 +244,8 @@ export async function createMoonScene(
 ): Promise<MoonSceneController> {
   const worldSeed = initialSave?.worldSeed ?? DEFAULT_WORLD_SEED;
   const scene = new Scene(engine);
+  scene.preventDefaultOnPointerDown = false;
+  scene.preventDefaultOnPointerUp = false;
   scene.clearColor = new Color4(0.01, 0.014, 0.024, 1);
 
   scene.imageProcessingConfiguration.toneMappingEnabled = true;

@@ -46,7 +46,12 @@ export function resolveTouchControlsEnabled(
   if (mode === 'desktop') return false;
   if (typeof isCoarsePointer === 'boolean') return isCoarsePointer;
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    // Only auto-enable Touch Dual-Stick on primary touch devices (phones/tablets),
+    // not on desktop/laptop PCs that happen to have a touchscreen alongside a mouse.
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const fine = window.matchMedia('(pointer: fine)').matches;
+    const noHover = window.matchMedia('(hover: none)').matches;
+    return (coarse && !fine) || (coarse && noHover);
   }
   return false;
 }
@@ -60,6 +65,7 @@ export class InputManager {
   private readonly keys = new Set<string>();
   private pointerLocked = false;
   private mouseDragActive = false;
+  private dragPointerId: number | null = null;
   private mouseLeftHeld = false;
   private lastMouseX = 0;
   private lastMouseY = 0;
@@ -151,6 +157,7 @@ export class InputManager {
   private readonly onWindowBlur = () => {
     this.keys.clear();
     this.mouseDragActive = false;
+    this.dragPointerId = null;
     this.mouseLeftHeld = false;
     this.touchMoveX = 0;
     this.touchMoveZ = 0;
@@ -163,55 +170,94 @@ export class InputManager {
     this.pointerLocked = document.pointerLockElement === this.canvas;
     if (!this.pointerLocked) {
       this.mouseLeftHeld = false;
+    } else {
+      this.mouseDragActive = false;
+      this.dragPointerId = null;
     }
     this.onPointerLockChangeCb?.(this.pointerLocked);
   };
 
-  private readonly onMouseDown = (e: MouseEvent) => {
-    if (!this.enabled) return;
+  private readonly onContextMenu = (e: MouseEvent) => {
+    if (this.enabled) {
+      e.preventDefault();
+    }
+  };
+
+  private readonly onPointerDown = (e: PointerEvent) => {
+    if (!this.enabled || e.pointerType === 'touch') return;
+
     if (e.button === 0) {
-      if (this.pointerLocked) {
+      if (this.pointerLocked || document.pointerLockElement === this.canvas) {
+        this.pointerLocked = true;
         this.mouseLeftHeld = true;
         this.primaryClickQueued = true;
         return;
       }
-      // Request Pointer Lock on desktop mouse click; also allow drag-look fallback if blocked
+
+      // Start immediate drag-look fallback AND request Pointer Lock for full FPS mouse look
       this.mouseDragActive = true;
+      this.dragPointerId = e.pointerId;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
+
       if (typeof this.canvas.requestPointerLock === 'function') {
         try {
           const maybePromise = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
           if (maybePromise && typeof maybePromise.catch === 'function') {
             maybePromise.catch(() => {
-              // Ignore rejected pointer lock (e.g. sandboxed iframe or rapid ESC)
+              // Ignore rejected pointer lock (e.g. rapid ESC cooldown or sandboxed context);
+              // drag-look remains seamlessly active as fallback.
             });
           }
         } catch {
           // Ignore synchronous pointer lock errors
         }
       }
+    } else if (e.button === 2) {
+      // Right-click drag-look without forcing Pointer Lock
+      this.mouseDragActive = true;
+      this.dragPointerId = e.pointerId;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
     }
   };
 
-  private readonly onMouseUp = (e: MouseEvent) => {
-    this.mouseDragActive = false;
+  private readonly onPointerUp = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') return;
+    if (this.dragPointerId === null || e.pointerId === this.dragPointerId) {
+      this.mouseDragActive = false;
+      this.dragPointerId = null;
+    }
     if (e.button === 0) {
       this.mouseLeftHeld = false;
     }
   };
 
-  private readonly onMouseMove = (e: MouseEvent) => {
+  /** Universal Pointer Lock mouse movement handler (works identically across Blink, Gecko & WebKit). */
+  private readonly onLockedMouseMove = (e: MouseEvent) => {
     if (!this.enabled) return;
-    const baseRadPerPx = 0.0022 * this.sensitivity;
+    const locked = this.pointerLocked || document.pointerLockElement === this.canvas;
+    if (!locked) return;
 
-    if (this.pointerLocked) {
-      // Clamp extreme spikes that occasionally occur on pointer-lock re-entry
-      const dx = Math.max(-180, Math.min(180, e.movementX));
-      const dy = Math.max(-180, Math.min(180, e.movementY));
-      this.accumYaw += dx * baseRadPerPx;
-      this.accumPitch += dy * baseRadPerPx;
-    } else if (this.mouseDragActive) {
+    const baseRadPerPx = 0.0022 * this.sensitivity;
+    // Clamp extreme spikes that occasionally occur on pointer-lock re-entry
+    const dx = Math.max(-180, Math.min(180, e.movementX));
+    const dy = Math.max(-180, Math.min(180, e.movementY));
+    this.accumYaw += dx * baseRadPerPx;
+    this.accumPitch += dy * baseRadPerPx;
+  };
+
+  /** Unlocked drag-look handler via Pointer Events (immune to pointerdown preventDefault). */
+  private readonly onPointerMove = (e: PointerEvent) => {
+    if (!this.enabled || e.pointerType === 'touch') return;
+    const locked = this.pointerLocked || document.pointerLockElement === this.canvas;
+    if (locked) return;
+
+    if (
+      this.mouseDragActive &&
+      (this.dragPointerId === null || e.pointerId === this.dragPointerId)
+    ) {
+      const baseRadPerPx = 0.0022 * this.sensitivity;
       const dx = e.clientX - this.lastMouseX;
       const dy = e.clientY - this.lastMouseY;
       this.lastMouseX = e.clientX;
@@ -226,9 +272,12 @@ export class InputManager {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
-    this.canvas.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('mousemove', this.onMouseMove);
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('mousemove', this.onLockedMouseMove);
   }
 
   public setEnabled(enabled: boolean): void {
@@ -236,6 +285,7 @@ export class InputManager {
     if (!enabled) {
       this.keys.clear();
       this.mouseDragActive = false;
+      this.dragPointerId = null;
       this.mouseLeftHeld = false;
       this.touchMoveX = 0;
       this.touchMoveZ = 0;
@@ -395,8 +445,11 @@ export class InputManager {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-    this.canvas.removeEventListener('mousedown', this.onMouseDown);
-    window.removeEventListener('mouseup', this.onMouseUp);
-    window.removeEventListener('mousemove', this.onMouseMove);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('mousemove', this.onLockedMouseMove);
   }
 }

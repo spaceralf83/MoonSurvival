@@ -1,0 +1,138 @@
+import { useEffect } from 'preact/hooks';
+import { QUALITY_PRESETS, type QualityLevel } from '../config/qualityPresets';
+import { useStore } from '../state/useStore';
+import { requestPersistentStorage, triggerPwaInstall } from '../pwa/registerPwa';
+
+const PRESET_ORDER: QualityLevel[] = ['low', 'medium', 'high'];
+
+export function SettingsPanel() {
+  const settingsOpen = useStore((s) => s.settingsOpen);
+  const setSettingsOpen = useStore((s) => s.setSettingsOpen);
+  const quality = useStore((s) => s.quality);
+  const setQuality = useStore((s) => s.setQuality);
+  const backend = useStore((s) => s.backend);
+  const rendererInfo = useStore((s) => s.rendererInfo);
+  const storage = useStore((s) => s.storage);
+  const installPromptAvailable = useStore((s) => s.installPromptAvailable);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen, setSettingsOpen]);
+
+  if (!settingsOpen) return null;
+
+  return (
+    <div
+      class="safe-area-hud fixed inset-0 z-20 flex items-center justify-center bg-black/55 backdrop-blur-xs pointer-events-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          setSettingsOpen(false);
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-label="Einstellungen"
+        class="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-950/95 p-5 text-slate-100 shadow-2xl"
+      >
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
+              System & Grafik
+            </h2>
+            <p class="text-xs text-slate-400">Cross-Device Presets & Offline-PWA</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            class="min-h-[36px] min-w-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 hover:border-slate-500 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Quality Presets */}
+        <div class="mt-4">
+          <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
+            Grafik-Qualität
+          </div>
+          <div class="grid grid-cols-1 gap-2">
+            {PRESET_ORDER.map((level) => {
+              const preset = QUALITY_PRESETS[level];
+              const active = quality === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => setQuality(level)}
+                  class={`flex flex-col items-start rounded-xl border p-3 text-left transition cursor-pointer ${
+                    active
+                      ? 'border-sky-400 bg-sky-500/15 text-slate-100'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  <div class="flex w-full items-center justify-between">
+                    <span class="text-xs font-semibold">{preset.label}</span>
+                    <span class="text-[10px] font-mono text-slate-400">
+                      max {preset.maxDpr}× DPR · {preset.shadowMapSize}px Schatten
+                    </span>
+                  </div>
+                  <span class="mt-0.5 text-[11px] text-slate-400">{preset.description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Hardware & Offline Storage */}
+        <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs space-y-1.5">
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-400">Renderer</span>
+            <span class="font-mono text-right text-slate-200 truncate max-w-[220px]">
+              {backend?.toUpperCase() ?? '—'} · {rendererInfo}
+            </span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-400">Lokaler Speicher</span>
+            <span class="font-mono text-slate-200">
+              {storage.usageMb != null ? `${storage.usageMb} MB` : '—'}
+              {storage.quotaMb != null ? ` / ${Math.round(storage.quotaMb)} MB` : ''}
+            </span>
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span class="text-slate-400">Persistenter Speicher</span>
+            {storage.persisted ? (
+              <span class="text-emerald-400 font-medium">Aktiv geschützt</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void requestPersistentStorage()}
+                class="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+              >
+                Schutz anfordern
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* PWA Install Prompt */}
+        {installPromptAvailable && (
+          <button
+            type="button"
+            onClick={() => void triggerPwaInstall()}
+            class="mt-4 w-full min-h-[42px] rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 cursor-pointer"
+          >
+            Als Offline-App (PWA) installieren
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

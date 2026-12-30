@@ -451,6 +451,32 @@ describe('Direct Solar vs Battery Night Behavior, Starship Battery Ports, 3D Pri
     expect(nightSim.starshipBatteryStored).toBeLessThan(200);
     expect(nightSim.starshipBatteryStored).toBeGreaterThan(190);
     expect(nightSim.totalPowerGenKw).toBe(0);
+
+    // During lunar day (sunlightFactor = 1), Starship hull-mounted solar cells recharge its depleted battery
+    const dayWiredRecharge = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 100 },
+      modules,
+      cables,
+      playerX: -14,
+      playerZ: -4,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(dayWiredRecharge.totalPowerGenKw).toBeGreaterThan(0);
+    expect(dayWiredRecharge.starshipBatteryStored).toBeGreaterThan(100);
+
+    // Even when unwired (no modules placed yet), Starship hull solar cells recharge its battery in sunlight
+    const dayUnwiredRecharge = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 100 },
+      modules: [],
+      cables: [],
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(dayUnwiredRecharge.starshipBatteryStored).toBeGreaterThan(100);
+    expect(dayUnwiredRecharge.batteryStatuses[STARSHIP_NODE_ID].genKw).toBeGreaterThan(0);
   });
 
   it('draws light idle power on 3D-Drucker and spikes sharply during active production, and blocks unpowered printing', () => {

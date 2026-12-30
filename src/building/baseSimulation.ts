@@ -6,6 +6,7 @@ import {
   STARSHIP_NODE_ID,
   STARSHIP_POWER_GEN_KW,
   STARSHIP_RATED_LOAD_KW,
+  STARSHIP_SOLAR_GEN_KW,
 } from '../world/StarshipBase';
 import { MODULE_CATALOG, type PlacedModuleRecord, type TechTier } from './baseCatalog';
 import { PRINTER_BUILD_RADIUS } from './snapping';
@@ -125,12 +126,14 @@ export interface BaseSimulationState {
 
 export function createEmptyBaseSimState(
   starshipStored: number = STARSHIP_INITIAL_CHARGE,
+  starshipSolarGenKw = 0,
 ): BaseSimulationState {
   const clampedStarship = Math.max(0, Math.min(STARSHIP_BATTERY_CAPACITY, starshipStored));
   const starshipPct =
     STARSHIP_BATTERY_CAPACITY > 0
       ? Math.round((clampedStarship / STARSHIP_BATTERY_CAPACITY) * 100)
       : 0;
+  const roundedGen = Math.round(starshipSolarGenKw * 10) / 10;
   return {
     storedEnergy: 0,
     batteryLevels: { [STARSHIP_NODE_ID]: Math.round(clampedStarship * 100) / 100 },
@@ -141,10 +144,10 @@ export function createEmptyBaseSimState(
         capacity: STARSHIP_BATTERY_CAPACITY,
         chargePercent: starshipPct,
         loadPercent: 0,
-        netKw: 0,
+        netKw: roundedGen,
         demandKw: 0,
-        genKw: 0,
-        powered: clampedStarship > 0.05,
+        genKw: roundedGen,
+        powered: clampedStarship > 0.05 || roundedGen > 0.05,
       },
     },
     starshipBatteryStored: Math.round(clampedStarship * 10) / 10,
@@ -287,13 +290,19 @@ export function stepBaseSimulation(params: {
     sunlightFactor = 1.0,
   } = params;
 
+  const dt = Math.min(Math.max(dtSec, 0), 0.5);
+  const starshipSolarGenKw = STARSHIP_SOLAR_GEN_KW * Math.max(0, Math.min(1, sunlightFactor));
   const initialStarshipStored =
     prevBatteryLevels && prevBatteryLevels[STARSHIP_NODE_ID] !== undefined
       ? Math.max(0, Math.min(STARSHIP_BATTERY_CAPACITY, prevBatteryLevels[STARSHIP_NODE_ID]))
       : STARSHIP_INITIAL_CHARGE;
 
   if (modules.length === 0) {
-    return createEmptyBaseSimState(initialStarshipStored);
+    const rechargedStarship = Math.min(
+      STARSHIP_BATTERY_CAPACITY,
+      initialStarshipStored + starshipSolarGenKw * dt,
+    );
+    return createEmptyBaseSimState(rechargedStarship, starshipSolarGenKw);
   }
 
   const activePrinterSet = new Set(activePrinterIds);
@@ -392,7 +401,6 @@ export function stepBaseSimulation(params: {
     }
   }
 
-  const dt = Math.min(Math.max(dtSec, 0), 0.5);
   const networks: BaseNetworkSnapshot[] = [];
   const compPowered: boolean[] = [];
   const poweredModuleSet = new Set<string>();
@@ -437,7 +445,7 @@ export function stepBaseSimulation(params: {
     for (const nodeIdx of comp) {
       if (nodeIdx === starshipIdx) {
         includesStarship = true;
-        powerGenKw += STARSHIP_POWER_GEN_KW;
+        powerGenKw += STARSHIP_POWER_GEN_KW + starshipSolarGenKw;
         batteryCapacity += STARSHIP_BATTERY_CAPACITY;
         batteryStored += nodePrevEnergy.get(STARSHIP_NODE_ID) ?? initialStarshipStored;
         ratedLoadKw += STARSHIP_RATED_LOAD_KW;
@@ -599,9 +607,15 @@ export function stepBaseSimulation(params: {
     }
   });
 
-  // Ensure Starship battery status is always populated even when unwired
+  // Ensure Starship battery recharges from its hull-mounted solar cells even when unwired
   if (!batteryStatuses[STARSHIP_NODE_ID]) {
-    const sStored = nextBatteryLevels[STARSHIP_NODE_ID] ?? initialStarshipStored;
+    const prevS = nextBatteryLevels[STARSHIP_NODE_ID] ?? initialStarshipStored;
+    const sStored = Math.max(
+      0,
+      Math.min(STARSHIP_BATTERY_CAPACITY, prevS + starshipSolarGenKw * dt),
+    );
+    nextBatteryLevels[STARSHIP_NODE_ID] = Math.round(sStored * 100) / 100;
+    const roundedGen = Math.round(starshipSolarGenKw * 10) / 10;
     batteryStatuses[STARSHIP_NODE_ID] = {
       id: STARSHIP_NODE_ID,
       stored: Math.round(sStored * 10) / 10,
@@ -611,10 +625,10 @@ export function stepBaseSimulation(params: {
           ? Math.round((sStored / STARSHIP_BATTERY_CAPACITY) * 100)
           : 0,
       loadPercent: 0,
-      netKw: 0,
+      netKw: roundedGen,
       demandKw: 0,
-      genKw: 0,
-      powered: sStored > 0.05,
+      genKw: roundedGen,
+      powered: sStored > 0.05 || roundedGen > 0.05,
     };
   }
 

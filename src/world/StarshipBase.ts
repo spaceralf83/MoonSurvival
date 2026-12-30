@@ -8,6 +8,7 @@ import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGener
 import type { CascadedShadowGenerator } from '@babylonjs/core/Lights/Shadows/cascadedShadowGenerator';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
 import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
@@ -24,10 +25,11 @@ export const STARSHIP_SUPPLY_RADIUS = 16.0;
 export const STARSHIP_PAD_BLOCK_RADIUS = 8.8;
 
 /**
- * The landed Starship acts as an initially charged high-capacity battery (Akku), not an infinite generator.
- * Players can draw power from it via cables or recharge it by wiring Solar Panels to any Starship port.
+ * The landed Starship acts as an initially charged high-capacity battery (Akku) with
+ * hull-mounted photovoltaic solar cells that recharge its battery in lunar sunlight.
  */
 export const STARSHIP_POWER_GEN_KW = 0;
+export const STARSHIP_SOLAR_GEN_KW = 3.5;
 export const STARSHIP_BATTERY_CAPACITY = 200;
 export const STARSHIP_INITIAL_CHARGE = 200;
 export const STARSHIP_RATED_LOAD_KW = 15.0;
@@ -142,6 +144,51 @@ export function createStarshipBase(
   redBeaconMat.disableLighting = true;
   materials.push(redBeaconMat);
 
+  // Procedural photovoltaic solar cell grid texture mounted flush onto the Starship hull
+  const hullSolarTex = new DynamicTexture('starshipHullSolarTex', { width: 512, height: 256 }, scene, true);
+  const sctx = hullSolarTex.getContext() as unknown as CanvasRenderingContext2D;
+  sctx.fillStyle = '#081b44';
+  sctx.fillRect(0, 0, 512, 256);
+  // Subtle wafer sheen bands
+  for (let row = 0; row < 8; row++) {
+    sctx.fillStyle = row % 2 === 0 ? 'rgba(26, 76, 168, 0.35)' : 'rgba(12, 42, 108, 0.28)';
+    sctx.fillRect(0, row * 32, 512, 30);
+  }
+  // Fine silver cell grid lines
+  sctx.strokeStyle = 'rgba(180, 212, 255, 0.42)';
+  sctx.lineWidth = 1.5;
+  for (let x = 0; x <= 512; x += 32) {
+    sctx.beginPath();
+    sctx.moveTo(x, 0);
+    sctx.lineTo(x, 256);
+    sctx.stroke();
+  }
+  for (let y = 0; y <= 256; y += 32) {
+    sctx.beginPath();
+    sctx.moveTo(0, y);
+    sctx.lineTo(512, y);
+    sctx.stroke();
+  }
+  // Heavier module frame dividers
+  sctx.strokeStyle = 'rgba(215, 228, 245, 0.78)';
+  sctx.lineWidth = 4;
+  for (let x = 0; x <= 512; x += 128) {
+    sctx.beginPath();
+    sctx.moveTo(x, 0);
+    sctx.lineTo(x, 256);
+    sctx.stroke();
+  }
+  sctx.strokeRect(2, 2, 508, 252);
+  hullSolarTex.update(true);
+
+  const hullSolarMat = new PBRMaterial('starshipHullSolarMat', scene);
+  hullSolarMat.albedoTexture = hullSolarTex;
+  hullSolarMat.albedoColor = new Color3(0.85, 0.92, 1.0);
+  hullSolarMat.emissiveColor = new Color3(0.03, 0.08, 0.2);
+  hullSolarMat.metallic = 0.62;
+  hullSolarMat.roughness = 0.16;
+  materials.push(hullSolarMat);
+
   const addPart = (mesh: Mesh, mat: PBRMaterial | StandardMaterial, castShadow = true): Mesh => {
     mesh.parent = root;
     mesh.material = mat;
@@ -204,6 +251,44 @@ export function createStarshipBase(
   heatshield.position.set(0, skirtBottomY + mainCylinderHeight * 0.5, 0);
   heatshield.rotation.y = Math.PI * 0.3;
   addPart(heatshield, heatshieldMat, false);
+
+  // Hull-mounted photovoltaic solar cell arrays wrapped directly onto the sunlit side of the fuselage
+  const hullSolarBands: Array<{ id: string; y: number; h: number; arc: number }> = [
+    { id: 'upperCollar', y: skirtBottomY + lowerHullHeight + 3.2, h: 3.4, arc: 0.52 },
+    { id: 'midHull', y: skirtBottomY + 11.4, h: 6.2, arc: 0.5 },
+  ];
+  for (const band of hullSolarBands) {
+    const solarWrap = MeshBuilder.CreateCylinder(
+      `starshipHullSolar_${band.id}`,
+      {
+        diameter: hullDiameter + 0.22,
+        height: band.h,
+        tessellation: 32,
+        arc: band.arc,
+      },
+      scene,
+    );
+    solarWrap.position.set(0, band.y, 0);
+    solarWrap.rotation.y = Math.PI * 1.18;
+    addPart(solarWrap, hullSolarMat, false);
+
+    // Top & bottom metallic mounting trim bands framing each hull solar array
+    for (const dy of [-band.h * 0.5, band.h * 0.5]) {
+      const trim = MeshBuilder.CreateCylinder(
+        `starshipHullSolarTrim_${band.id}_${dy > 0 ? 'top' : 'bot'}`,
+        {
+          diameter: hullDiameter + 0.26,
+          height: 0.14,
+          tessellation: 32,
+          arc: band.arc,
+        },
+        scene,
+      );
+      trim.position.set(0, band.y + dy, 0);
+      trim.rotation.y = Math.PI * 1.18;
+      addPart(trim, darkMetalMat, false);
+    }
+  }
 
   // 2. Smooth multi-segment Ogive Nosecone (y = 31.8 .. 49.0 m, total height ~50 m)
   const noseStartY = skirtBottomY + mainCylinderHeight;
@@ -438,6 +523,7 @@ export function createStarshipBase(
       for (const agg of aggregates) agg.dispose();
       for (const m of meshes) m.dispose();
       apronLight.dispose();
+      hullSolarTex.dispose();
       for (const mat of materials) mat.dispose();
       root.dispose();
     },

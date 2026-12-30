@@ -457,6 +457,11 @@ export function HudOverlay({
                 </strong>{' '}
                 ({base.starshipBatteryStored.toFixed(0)}/{base.starshipBatteryCapacity} kWh)
               </span>
+              {(base.batteryStatuses.starship_core?.genKw ?? 0) > 0.05 && (
+                <span class="text-amber-300" title="Rumpf-Solarzellen laden Starship-Akku">
+                  ☀ +{base.batteryStatuses.starship_core.genKw.toFixed(1)} kW
+                </span>
+              )}
             </div>
             {base.totalModules > 0 && (
               <>

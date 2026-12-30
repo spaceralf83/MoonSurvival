@@ -1,6 +1,21 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --spx-bg: #000000;
+    --spx-panel: rgba(8, 10, 14, 0.86);
+    --spx-panel-solid: rgba(10, 12, 17, 0.96);
+    --spx-surface: rgba(20, 24, 31, 0.9);
+    --spx-border: rgba(255, 255, 255, 0.13);
+    --spx-border-subtle: rgba(255, 255, 255, 0.07);
+    --spx-text: #f5f7fa;
+    --spx-muted: #8b95a5;
+    --spx-blue: #3b82f6;
+    --spx-green: #22c55e;
+    --spx-amber: #f59e0b;
+    --spx-red: #ef4444;
+  }
+
   html,
   body {
     width: 100%;
@@ -8,10 +23,12 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #05070a;
+    background-color: #000000;
+    color: var(--spx-text);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: -0.01em;
   }
 
   #render-canvas {
@@ -39,4 +56,64 @@
   padding-right: max(0.75rem, env(safe-area-inset-right));
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   padding-left: max(0.75rem, env(safe-area-inset-left));
+}
+
+/* SpaceX Crew Dragon / Tesla / Starlink surface primitives */
+.spx-panel {
+  background: var(--spx-panel);
+  border: 1px solid var(--spx-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.spx-panel-solid {
+  background: var(--spx-panel-solid);
+  border: 1px solid var(--spx-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+}
+
+.spx-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--spx-muted);
+}
+
+.spx-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tesla-style minimalist range slider */
+input[type="range"].spx-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
+}
+
+input[type="range"].spx-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+}
+
+input[type="range"].spx-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  cursor: pointer;
 }

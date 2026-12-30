@@ -36,9 +36,9 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
   if (!inventoryOpen) return null;
 
   const isRecipeLocked = (recipe: FieldRecipe): string | null => {
-    if (recipe.requiresRefinery && !base.nearRefinery) return 'Erz-Raffinerie fehlt';
-    if (recipe.requiresCraftingStation && !base.nearCraftingStation) return 'Komponenten-Fabrik fehlt';
-    if (recipe.requiresIcePlant && !base.nearIcePlant) return 'Eis-Werk fehlt';
+    if (recipe.requiresRefinery && !base.nearRefinery) return 'Raffinerie fehlt';
+    if (recipe.requiresCraftingStation && !base.nearCraftingStation) return 'Fabrik fehlt';
+    if (recipe.requiresIcePlant && !base.nearIcePlant) return 'Eiswerk fehlt';
     return null;
   };
 
@@ -53,30 +53,33 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
     return (
       <div
         key={recipe.id}
-        class={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border p-3 ${
+        class={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-lg border p-3 ${
           locked
-            ? 'border-slate-800/70 bg-slate-900/40 opacity-70'
-            : 'border-slate-800 bg-slate-900/75'
+            ? 'border-white/6 bg-white/[0.015] opacity-60'
+            : 'border-white/10 bg-white/[0.03]'
         }`}
       >
         <div>
-          <div class="text-xs font-semibold text-slate-100">{recipe.label}</div>
-          <div class="text-[11px] text-slate-400">{recipe.description}</div>
-          <div class="mt-1 text-[11px] font-mono text-sky-300">
-            {costSummary} → +{recipe.output.count} {ITEM_CATALOG[recipe.output.item].name}
+          <div class="text-xs font-semibold text-white">{recipe.label}</div>
+          <div class="mt-0.5 text-[11px] text-zinc-400">{recipe.description}</div>
+          <div class="mt-1 spx-num text-[11px] text-zinc-300">
+            {costSummary} →{' '}
+            <strong class="text-white">
+              +{recipe.output.count} {ITEM_CATALOG[recipe.output.item].name}
+            </strong>
           </div>
         </div>
         <button
           type="button"
           disabled={!craftable}
           onClick={() => onCraftRecipe(recipe.id)}
-          class={`min-h-[36px] shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+          class={`min-h-[34px] shrink-0 rounded-md px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider transition ${
             craftable
-              ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer'
-              : 'border border-slate-700 bg-slate-900 text-slate-500 cursor-not-allowed'
+              ? 'bg-white text-black hover:bg-zinc-200 cursor-pointer'
+              : 'border border-white/10 bg-white/[0.03] text-zinc-500 cursor-not-allowed'
           }`}
         >
-          {lockReason ?? 'Herstellen'}
+          {lockReason ?? 'Fertigen'}
         </button>
       </div>
     );
@@ -84,7 +87,7 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
 
   return (
     <div
-      class="safe-area-hud fixed inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-xs pointer-events-auto"
+      class="safe-area-hud fixed inset-0 z-30 flex items-center justify-center bg-black/70 backdrop-blur-sm pointer-events-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setInventoryOpen(false);
@@ -94,32 +97,31 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
       <div
         role="dialog"
         aria-label="Optimus Frachtraum & Fabriken"
-        class="w-full max-w-lg max-h-full overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-950/95 p-5 text-slate-100 shadow-2xl"
+        class="spx-panel-solid w-full max-w-lg max-h-full overflow-y-auto rounded-xl p-5 text-white"
       >
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div>
-            <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
-              Optimus Frachtraum & Fabriken
+            <div class="spx-label text-zinc-400">OPTIMUS PAYLOAD BAY</div>
+            <h2 class="mt-0.5 text-sm font-semibold tracking-wide uppercase text-white">
+              Frachtraum &amp; Fertigung
             </h2>
-            <p class="text-xs text-slate-400">
-              Energie {Math.round(suit.power)}% · Chassis {Math.round(suit.health)}% · Kern{' '}
-              {suit.suitTempC.toFixed(1)} °C
+            <p class="mt-0.5 spx-num text-[11px] text-zinc-400">
+              BATTERY {Math.round(suit.power)}% · CHASSIS {Math.round(suit.health)}% · CORE{' '}
+              {suit.suitTempC.toFixed(1)}°C
             </p>
           </div>
           <button
             type="button"
             onClick={() => setInventoryOpen(false)}
-            class="min-h-[36px] min-w-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 hover:border-slate-500 cursor-pointer"
+            class="min-h-[34px] min-w-[34px] rounded-md border border-white/15 bg-white/5 px-2.5 text-xs text-zinc-300 hover:border-white/40 hover:text-white cursor-pointer"
           >
             ✕
           </button>
         </div>
 
-        {/* Stored Resources, Manufactured Materials & Battery Cells */}
+        {/* Stored Resources & Battery Cells */}
         <div class="mt-4">
-          <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Fracht-Kompartiment
-          </div>
+          <div class="spx-label mb-2">FRACHT-KOMPARTIMENT</div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {ITEM_ORDER.map((id) => {
               const def = ITEM_CATALOG[id];
@@ -130,16 +132,14 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
               return (
                 <div
                   key={id}
-                  class={`flex flex-col justify-between rounded-xl border p-3 ${def.accentClass}`}
+                  class="flex flex-col justify-between rounded-lg border border-white/10 bg-white/[0.03] p-3"
                 >
                   <div class="flex items-start justify-between gap-2">
                     <div>
-                      <div class="text-xs font-semibold">{def.name}</div>
-                      <p class="mt-0.5 text-[11px] text-slate-300/80 leading-snug">
-                        {def.description}
-                      </p>
+                      <div class="text-xs font-semibold text-white">{def.name}</div>
+                      <p class="mt-0.5 text-[11px] text-zinc-400 leading-snug">{def.description}</p>
                     </div>
-                    <span class="rounded-lg bg-slate-950/75 px-2 py-0.5 text-sm font-mono font-bold text-white">
+                    <span class="spx-num rounded border border-white/15 bg-black/60 px-2 py-0.5 text-sm font-semibold text-white">
                       {count}
                     </span>
                   </div>
@@ -149,13 +149,13 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
                       type="button"
                       disabled={!canUse}
                       onClick={() => onUseConsumable(id)}
-                      class={`mt-2.5 min-h-[32px] w-full rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                      class={`mt-2.5 min-h-[32px] w-full rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider transition ${
                         canUse
-                          ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer'
-                          : 'bg-slate-900/60 text-slate-500 cursor-not-allowed'
+                          ? 'bg-emerald-500 text-black hover:bg-emerald-400 cursor-pointer'
+                          : 'border border-white/10 bg-white/[0.02] text-zinc-600 cursor-not-allowed'
                       }`}
                     >
-                      Optimus laden (+45 % Energie)
+                      Optimus laden (+45 %)
                     </button>
                   )}
                 </div>
@@ -164,44 +164,40 @@ export function InventoryPanel({ onUseConsumable, onCraftRecipe }: InventoryPane
           </div>
         </div>
 
-        {/* Field Crafting / Synthesis */}
+        {/* Field Crafting */}
         <div class="mt-5">
-          <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Optimus Feld-Fertigung (überall verfügbar)
-          </div>
+          <div class="spx-label mb-2">FELD-SYNTHESE (ÜBERALL VERFÜGBAR)</div>
           <div class="space-y-2">{FIELD_RECIPES.map((recipe) => renderRecipeRow(recipe))}</div>
         </div>
 
         {/* Tier 2 Industrial Factories */}
         <div class="mt-5">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Stufe-2-Fabriken (verkabelt & bestromt)
-            </span>
-            <div class="flex items-center gap-1.5 text-[10px] font-semibold">
+            <span class="spx-label">TIER-2-FABRIKEN (VERKABELT)</span>
+            <div class="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider">
               <span
-                class={`rounded-full px-2 py-0.5 border ${
+                class={`rounded border px-2 py-0.5 ${
                   base.nearRefinery
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
+                    : 'border-white/10 bg-white/[0.03] text-zinc-500'
                 }`}
               >
                 Raffinerie {base.nearRefinery ? '●' : '○'}
               </span>
               <span
-                class={`rounded-full px-2 py-0.5 border ${
+                class={`rounded border px-2 py-0.5 ${
                   base.nearCraftingStation
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
+                    : 'border-white/10 bg-white/[0.03] text-zinc-500'
                 }`}
               >
                 Fabrik {base.nearCraftingStation ? '●' : '○'}
               </span>
               <span
-                class={`rounded-full px-2 py-0.5 border ${
+                class={`rounded border px-2 py-0.5 ${
                   base.nearIcePlant
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
+                    : 'border-white/10 bg-white/[0.03] text-zinc-500'
                 }`}
               >
                 Eiswerk {base.nearIcePlant ? '●' : '○'}

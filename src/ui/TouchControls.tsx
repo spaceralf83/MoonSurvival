@@ -98,16 +98,16 @@ export function TouchControls({
         }}
       />
 
-      {/* Left Virtual Movement / Rover Steering Joystick */}
+      {/* Left Virtual Movement / Rover Steering Joystick (Crew Dragon minimalist ring) */}
       <div
         aria-label={inRover ? 'Rover-Steuerung' : 'Bewegungs-Joystick'}
         class="safe-area-hud fixed bottom-3 left-3 pointer-events-auto touch-none"
       >
         <div
-          class={`relative h-32 w-32 rounded-full border-2 backdrop-blur-sm transition-colors ${
+          class={`relative h-32 w-32 rounded-full border backdrop-blur-md transition-colors ${
             knobOffset.sprinting
-              ? 'border-sky-400/80 bg-sky-950/35'
-              : 'border-slate-500/50 bg-slate-950/45'
+              ? 'border-white/75 bg-white/10'
+              : 'border-white/20 bg-black/60'
           }`}
           onPointerDown={(e) => {
             if (joyPointerId.current !== null) return;
@@ -131,12 +131,12 @@ export function TouchControls({
             if (e.pointerId === joyPointerId.current) resetJoystick();
           }}
         >
-          <div class="pointer-events-none absolute inset-2 rounded-full border border-dashed border-slate-500/35" />
+          <div class="pointer-events-none absolute inset-2.5 rounded-full border border-dashed border-white/15" />
           <div
-            class={`pointer-events-none absolute left-1/2 top-1/2 h-12 w-12 -ml-6 -mt-6 rounded-full border shadow-lg ${
+            class={`pointer-events-none absolute left-1/2 top-1/2 h-11 w-11 -ml-5.5 -mt-5.5 rounded-full border shadow-lg ${
               knobOffset.sprinting
-                ? 'border-sky-300 bg-sky-400/75'
-                : 'border-slate-300/70 bg-slate-200/45'
+                ? 'border-white bg-white/90'
+                : 'border-white/60 bg-white/30'
             }`}
             style={{
               transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
@@ -145,25 +145,29 @@ export function TouchControls({
         </div>
       </div>
 
-      {/* Right Ergonomic EVA / Rover Action Buttons */}
+      {/* Right Ergonomic SpaceX / Tesla Touch Controls */}
       <div class="safe-area-hud fixed bottom-4 right-4 z-20 flex flex-col items-end gap-2.5 pointer-events-auto touch-none">
         {(nearRover || inRover) && (
           <button
             type="button"
             onClick={onToggleRover}
-            class="h-11 min-w-[84px] rounded-2xl border border-amber-400/80 bg-amber-500/25 px-3 text-xs font-semibold text-amber-100 backdrop-blur-md active:scale-95"
+            class={`h-10 min-w-[84px] rounded-lg border px-3 text-[11px] font-semibold uppercase tracking-wider backdrop-blur-md active:scale-95 ${
+              inRover
+                ? 'border-white bg-white text-black'
+                : 'border-white/25 bg-black/75 text-white'
+            }`}
           >
-            {inRover ? 'Aussteigen' : 'Rover'}
+            {inRover ? 'Exit' : 'Rover'}
           </button>
         )}
 
         <button
           type="button"
           onClick={inRover ? onToggleRoverHeadlights : onToggleLamp}
-          class={`h-11 min-w-[72px] rounded-2xl border px-3 text-xs font-semibold backdrop-blur-md active:scale-95 ${
+          class={`h-10 min-w-[72px] rounded-lg border px-3 text-[11px] font-semibold uppercase tracking-wider backdrop-blur-md active:scale-95 ${
             lightActive
-              ? 'border-sky-400/80 bg-sky-500/25 text-sky-100'
-              : 'border-slate-600/70 bg-slate-950/70 text-slate-300'
+              ? 'border-white bg-white text-black'
+              : 'border-white/15 bg-black/70 text-zinc-400'
           }`}
         >
           {inRover ? 'Licht' : 'Lampe'}
@@ -174,12 +178,12 @@ export function TouchControls({
             <button
               type="button"
               aria-label="Ressourcen abbauen"
-              class={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold uppercase tracking-wide backdrop-blur-md shadow-xl transition ${
+              class={`flex h-16 w-16 flex-col items-center justify-center rounded-full border text-[10px] font-semibold uppercase tracking-wider backdrop-blur-md shadow-xl transition ${
                 mineActive
-                  ? 'border-amber-300 bg-amber-400/45 text-amber-50 scale-95'
+                  ? 'border-amber-400 bg-amber-400 text-black scale-95'
                   : targetNode
-                    ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.45)]'
-                    : 'border-slate-600/70 bg-slate-950/70 text-slate-300'
+                    ? 'border-white bg-white/15 text-white'
+                    : 'border-white/20 bg-black/70 text-zinc-300'
               }`}
               onPointerDown={(e) => {
                 minePointerId.current = e.pointerId;
@@ -203,17 +207,17 @@ export function TouchControls({
               }}
             >
               <span>Bohren</span>
-              <span class="text-[8px] font-normal opacity-80">Bohrer</span>
+              <span class="text-[8px] font-normal opacity-75">DRILL</span>
             </button>
           )}
 
           <button
             type="button"
-            aria-label={inRover ? 'Rover Handbremse' : 'Sprung und EVA-Jetpack'}
-            class={`flex h-18 w-18 flex-col items-center justify-center rounded-full border-2 text-[11px] font-bold uppercase tracking-wider backdrop-blur-md shadow-xl transition ${
+            aria-label={inRover ? 'Rover Handbremse' : 'Sprung und RCS-Schub'}
+            class={`flex h-18 w-18 flex-col items-center justify-center rounded-full border text-[10px] font-semibold uppercase tracking-wider backdrop-blur-md shadow-xl transition ${
               jumpActive
-                ? 'border-amber-300 bg-amber-400/40 text-amber-100 scale-95'
-                : 'border-sky-400/70 bg-slate-950/75 text-sky-200'
+                ? 'border-white bg-white text-black scale-95'
+                : 'border-white/30 bg-black/75 text-white'
             }`}
             onPointerDown={(e) => {
               jumpPointerId.current = e.pointerId;
@@ -237,8 +241,8 @@ export function TouchControls({
             }}
           >
             <span>{inRover ? 'Bremse' : 'Sprung'}</span>
-            <span class="text-[9px] font-normal text-sky-300/80">
-              {inRover ? 'Stopp' : 'Jetpack'}
+            <span class="text-[8px] font-normal opacity-75">
+              {inRover ? 'HOLD' : 'RCS'}
             </span>
           </button>
         </div>

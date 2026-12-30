@@ -44,7 +44,8 @@ interface ActiveResourceNode {
  */
 export class ResourceNodeManager {
   private readonly scene: Scene;
-  private readonly seed: number;
+  private readonly worldSeed: number;
+  private resourceSeed: number;
   private readonly loadedChunks = new Map<string, string[]>();
   private readonly activeNodes = new Map<string, ActiveResourceNode>();
   private readonly depletedIds = new Set<string>();
@@ -60,9 +61,15 @@ export class ResourceNodeManager {
   private centerCz = Number.NaN;
   private drillEffectPhase = 0;
 
-  constructor(scene: Scene, seed: number = DEFAULT_WORLD_SEED, initialDepletedIds: string[] = []) {
+  constructor(
+    scene: Scene,
+    worldSeed: number = DEFAULT_WORLD_SEED,
+    initialDepletedIds: string[] = [],
+    resourceSeed: number = worldSeed,
+  ) {
     this.scene = scene;
-    this.seed = seed;
+    this.worldSeed = worldSeed;
+    this.resourceSeed = resourceSeed;
     for (const id of initialDepletedIds) {
       this.depletedIds.add(id);
     }
@@ -172,7 +179,7 @@ export class ResourceNodeManager {
         desired.add(key);
 
         if (!this.loadedChunks.has(key)) {
-          const specs = generateChunkResourceNodes(cx + dx, cz + dz, this.seed);
+          const specs = generateChunkResourceNodes(cx + dx, cz + dz, this.worldSeed, this.resourceSeed);
           const ids: string[] = [];
           for (const spec of specs) {
             if (this.depletedIds.has(spec.id)) continue;
@@ -336,12 +343,24 @@ export class ResourceNodeManager {
     return null;
   }
 
+  public getResourceSeed(): number {
+    return this.resourceSeed;
+  }
+
   public getDepletedNodeIds(): string[] {
     return Array.from(this.depletedIds);
   }
 
-  /** Replaces depleted node deltas (e.g. when loading a savegame or importing `.moonsave`). */
-  public setDepletedNodeIds(ids: string[], playerX: number, playerZ: number): void {
+  /** Replaces depleted node deltas (and optionally resourceSeed) when loading a savegame. */
+  public setDepletedNodeIds(
+    ids: string[],
+    playerX: number,
+    playerZ: number,
+    resourceSeed?: number,
+  ): void {
+    if (typeof resourceSeed === 'number' && Number.isFinite(resourceSeed)) {
+      this.resourceSeed = Math.floor(resourceSeed);
+    }
     this.depletedIds.clear();
     for (const id of ids) {
       this.depletedIds.add(id);
@@ -352,7 +371,16 @@ export class ResourceNodeManager {
     }
     this.activeNodes.clear();
     this.loadedChunks.clear();
+    this.hideDrillEffects();
     this.updateStreaming(playerX, playerZ, true);
+  }
+
+  /**
+   * Regenerates all lunar resource deposits with a brand-new distribution seed
+   * (used on permadeath restarts so the resource map starts completely fresh).
+   */
+  public regenerateWithSeed(newResourceSeed: number, playerX: number, playerZ: number): void {
+    this.setDepletedNodeIds([], playerX, playerZ, newResourceSeed);
   }
 
   public dispose(): void {

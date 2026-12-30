@@ -56,6 +56,8 @@ export interface TelemetrySnapshot {
   rover: RoverTelemetry;
   inRover: boolean;
   nearRover: boolean;
+  playTimeSec?: number;
+  resourceSeed?: number;
 }
 
 export interface GameHudState {
@@ -95,6 +97,8 @@ export interface GameHudState {
   rover: RoverTelemetry;
   inRover: boolean;
   nearRover: boolean;
+  playTimeSec: number;
+  resourceSeed: number;
   inventoryOpen: boolean;
   lastSavedAt: number | null;
   notice: string | null;
@@ -258,6 +262,8 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     rover: DEFAULT_ROVER_TELEMETRY,
     inRover: false,
     nearRover: false,
+    playTimeSec: 0,
+    resourceSeed: 0,
     inventoryOpen: false,
     lastSavedAt: null,
     notice: null,
@@ -285,7 +291,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     setBootSuccess: (backend, rendererInfo) => set({ status: 'ready', errorMessage: null, backend, rendererInfo }),
     setBootError: (errorMessage) => set({ status: 'error', errorMessage }),
     setTelemetry: (snapshot) =>
-      set({
+      set((prev) => ({
         fps: snapshot.fps,
         drawCalls: snapshot.drawCalls,
         activeBodies: snapshot.activeBodies,
@@ -313,7 +319,9 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         rover: snapshot.rover,
         inRover: snapshot.inRover,
         nearRover: snapshot.nearRover,
-      }),
+        playTimeSec: snapshot.playTimeSec ?? prev.playTimeSec,
+        resourceSeed: snapshot.resourceSeed ?? prev.resourceSeed,
+      })),
     setInventoryOpen: (inventoryOpen) =>
       set((state) => ({
         inventoryOpen,

@@ -6,9 +6,9 @@ import { requestPersistentStorage, triggerPwaInstall } from '../pwa/registerPwa'
 
 const PRESET_ORDER: QualityLevel[] = ['low', 'medium', 'high'];
 const CONTROL_MODES: ReadonlyArray<{ id: ControlMode; label: string }> = [
-  { id: 'auto', label: 'Automatisch' },
+  { id: 'auto', label: 'Auto' },
   { id: 'desktop', label: 'Desktop' },
-  { id: 'touch', label: 'Touch Dual-Stick' },
+  { id: 'touch', label: 'Touch' },
 ];
 
 interface SettingsPanelProps {
@@ -43,6 +43,7 @@ export function SettingsPanel({
   const rendererInfo = useStore((s) => s.rendererInfo);
   const storage = useStore((s) => s.storage);
   const lastSavedAt = useStore((s) => s.lastSavedAt);
+  const resourceSeed = useStore((s) => s.resourceSeed);
   const installPromptAvailable = useStore((s) => s.installPromptAvailable);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -61,12 +62,16 @@ export function SettingsPanel({
   if (!settingsOpen) return null;
 
   const savedLabel = lastSavedAt
-    ? new Date(lastSavedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : 'Noch nicht gespeichert';
+    ? new Date(lastSavedAt).toLocaleTimeString('de-DE', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : 'NICHT GESPEICHERT';
 
   return (
     <div
-      class="safe-area-hud fixed inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-xs pointer-events-auto"
+      class="safe-area-hud fixed inset-0 z-30 flex items-center justify-center bg-black/70 backdrop-blur-sm pointer-events-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setSettingsOpen(false);
@@ -75,62 +80,60 @@ export function SettingsPanel({
     >
       <div
         role="dialog"
-        aria-label="Einstellungen"
-        class="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-950/95 p-5 text-slate-100 shadow-2xl"
+        aria-label="Systemeinstellungen"
+        class="spx-panel-solid w-full max-w-md max-h-full overflow-y-auto rounded-xl p-5 text-white"
       >
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div>
-            <h2 class="text-sm font-semibold tracking-wider uppercase text-sky-300">
-              System, Spielstand & Grafik
+            <div class="spx-label text-zinc-400">STARSHIP VEHICLE CONTROLS</div>
+            <h2 class="mt-0.5 text-sm font-semibold tracking-wide uppercase text-white">
+              System &amp; Telemetrie
             </h2>
-            <p class="text-xs text-slate-400">Offline-Savegames, Audio, Mondzeit & Presets</p>
           </div>
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
-            class="min-h-[36px] min-w-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 hover:border-slate-500 cursor-pointer"
+            class="min-h-[34px] min-w-[34px] rounded-md border border-white/15 bg-white/5 px-2.5 text-xs text-zinc-300 hover:border-white/40 hover:text-white cursor-pointer"
           >
             ✕
           </button>
         </div>
 
-        {/* Savegame Management (IndexedDB + .moonsave Export/Import) */}
-        <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-          <div class="flex items-center justify-between text-xs">
-            <span class="font-medium uppercase tracking-wider text-slate-300">
-              Offline-Spielstand (v4)
-            </span>
-            <span class="font-mono text-[11px] text-sky-300">{savedLabel}</span>
+        {/* Savegame & Permadeath Reset */}
+        <div class="mt-4 rounded-lg border border-white/10 bg-white/[0.03] p-3">
+          <div class="flex items-center justify-between">
+            <span class="spx-label">OFFLINE-SPIELSTAND · PERMADEATH</span>
+            <span class="spx-num text-[10px] text-zinc-300">{savedLabel}</span>
           </div>
 
           <div class="mt-2.5 grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onSaveNow}
-              class="min-h-[36px] rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 cursor-pointer"
+              class="min-h-[34px] rounded-md bg-white px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-black hover:bg-zinc-200 cursor-pointer"
             >
-              Jetzt speichern
+              Speichern
             </button>
             <button
               type="button"
               onClick={onExportSave}
-              class="min-h-[36px] rounded-lg border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+              class="min-h-[34px] rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-200 hover:border-white/40 cursor-pointer"
             >
               Export (.moonsave)
             </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              class="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 cursor-pointer"
+              class="min-h-[34px] rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-200 hover:border-white/40 cursor-pointer"
             >
               Import (.moonsave)
             </button>
             <button
               type="button"
               onClick={onResetWorld}
-              class="min-h-[36px] rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+              class="min-h-[34px] rounded-md border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-red-300 hover:bg-red-500/25 cursor-pointer"
             >
-              Welt zurücksetzen
+              Neustart (Fresh Map)
             </button>
           </div>
 
@@ -150,13 +153,11 @@ export function SettingsPanel({
           />
         </div>
 
-        {/* Procedural Web Audio & Lunar Day/Night Cycle */}
-        <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
-          <div class="flex items-center justify-between text-xs">
-            <span class="font-medium uppercase tracking-wider text-slate-300">
-              Audio & Mondzeit
-            </span>
-            <span class="font-mono text-[11px] text-amber-300">
+        {/* Audio & Lunar Orbital Clock */}
+        <div class="mt-4 rounded-lg border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="spx-label">AUDIO &amp; MONDZEIT</span>
+            <span class="spx-num text-[10px] text-zinc-300 uppercase">
               {lunarCycle.phaseLabel} · {lunarCycle.clockLabel}
             </span>
           </div>
@@ -165,13 +166,13 @@ export function SettingsPanel({
             <button
               type="button"
               onClick={() => setAudioMuted(!audioMuted)}
-              class={`min-h-[34px] rounded-lg border px-3 py-1 text-xs font-medium cursor-pointer ${
+              class={`min-h-[32px] rounded-md border px-3 py-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer transition ${
                 audioMuted
-                  ? 'border-slate-700 bg-slate-900 text-slate-400'
-                  : 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                  ? 'border-white/15 bg-white/5 text-zinc-400'
+                  : 'border-white bg-white text-black'
               }`}
             >
-              {audioMuted ? 'Stumm' : 'Ton AN'}
+              {audioMuted ? 'Mute' : 'Audio AN'}
             </button>
             <input
               aria-label="Audio-Lautstärke"
@@ -182,9 +183,9 @@ export function SettingsPanel({
               value={audioVolume}
               disabled={audioMuted}
               onInput={(e) => setAudioVolume(Number((e.currentTarget as HTMLInputElement).value))}
-              class="flex-1 accent-sky-400 cursor-pointer disabled:opacity-40"
+              class="spx-slider flex-1 disabled:opacity-40"
             />
-            <span class="w-10 text-right font-mono text-[11px] text-slate-300">
+            <span class="spx-num w-10 text-right text-[11px] text-zinc-300">
               {Math.round(audioVolume * 100)}%
             </span>
           </div>
@@ -193,35 +194,33 @@ export function SettingsPanel({
             <button
               type="button"
               onClick={() => onAdvanceLunarTime(0.25)}
-              class="min-h-[34px] rounded-lg border border-indigo-400/50 bg-indigo-500/15 px-3 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+              class="min-h-[32px] rounded-md border border-white/15 bg-white/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-200 hover:border-white/40 cursor-pointer"
             >
               Mondzeit +6h
             </button>
             <button
               type="button"
               onClick={() => onAdvanceLunarTime(0.5)}
-              class="min-h-[34px] rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              class="min-h-[32px] rounded-md border border-white/15 bg-white/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-200 hover:border-white/40 cursor-pointer"
             >
-              Tag / Nacht wechseln
+              Tag / Nacht
             </button>
           </div>
         </div>
 
-        {/* Control Mode & Sensitivity */}
+        {/* Tesla-style Segmented Control Mode & Sensitivity */}
         <div class="mt-4">
-          <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Steuerung
-          </div>
-          <div class="grid grid-cols-3 gap-1.5">
+          <div class="spx-label mb-2">STEUERUNG</div>
+          <div class="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-white/[0.03] p-1">
             {CONTROL_MODES.map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => setControlMode(m.id)}
-                class={`min-h-[36px] rounded-lg border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                class={`min-h-[32px] rounded-md px-2 py-1 text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
                   controlMode === m.id
-                    ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                    ? 'bg-white text-black'
+                    : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 {m.label}
@@ -229,11 +228,11 @@ export function SettingsPanel({
             ))}
           </div>
 
-          <div class="mt-3 flex items-center justify-between text-xs text-slate-300">
-            <label htmlFor="look-sensitivity" class="text-slate-400">
+          <div class="mt-3 flex items-center justify-between text-xs">
+            <label htmlFor="look-sensitivity" class="text-zinc-400">
               Kamera-Sensitivität
             </label>
-            <span class="font-mono text-sky-300">{lookSensitivity.toFixed(2)}×</span>
+            <span class="spx-num text-white">{lookSensitivity.toFixed(2)}×</span>
           </div>
           <input
             id="look-sensitivity"
@@ -243,16 +242,14 @@ export function SettingsPanel({
             step="0.1"
             value={lookSensitivity}
             onInput={(e) => setLookSensitivity(Number((e.currentTarget as HTMLInputElement).value))}
-            class="mt-1 w-full accent-sky-400 cursor-pointer"
+            class="spx-slider mt-1.5 w-full"
           />
         </div>
 
         {/* Quality Presets */}
         <div class="mt-4">
-          <div class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-            Grafik-Qualität
-          </div>
-          <div class="grid grid-cols-1 gap-2">
+          <div class="spx-label mb-2">GRAFIK-QUALITÄT</div>
+          <div class="grid grid-cols-1 gap-1.5">
             {PRESET_ORDER.map((level) => {
               const preset = QUALITY_PRESETS[level];
               const active = quality === level;
@@ -261,49 +258,56 @@ export function SettingsPanel({
                   key={level}
                   type="button"
                   onClick={() => setQuality(level)}
-                  class={`flex flex-col items-start rounded-xl border p-3 text-left transition cursor-pointer ${
+                  class={`flex flex-col items-start rounded-lg border p-2.5 text-left transition cursor-pointer ${
                     active
-                      ? 'border-sky-400 bg-sky-500/15 text-slate-100'
-                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                      ? 'border-white bg-white/10 text-white'
+                      : 'border-white/10 bg-white/[0.02] text-zinc-300 hover:border-white/30'
                   }`}
                 >
                   <div class="flex w-full items-center justify-between">
                     <span class="text-xs font-semibold">{preset.label}</span>
-                    <span class="text-[10px] font-mono text-slate-400">
-                      max {preset.maxDpr}× DPR · {preset.shadowMapSize}px Schatten
+                    <span class="spx-num text-[10px] text-zinc-400">
+                      {preset.maxDpr}× DPR · {preset.shadowMapSize}px
                     </span>
                   </div>
-                  <span class="mt-0.5 text-[11px] text-slate-400">{preset.description}</span>
+                  <span class="mt-0.5 text-[11px] text-zinc-400">{preset.description}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Hardware & Offline Storage */}
-        <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs space-y-1.5">
+        {/* Hardware & Diagnostics Table (Starlink App style) */}
+        <div class="mt-4 rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs space-y-1.5">
+          <div class="spx-label pb-1 border-b border-white/8">DIAGNOSTICS</div>
           <div class="flex justify-between gap-2">
-            <span class="text-slate-400">Renderer</span>
-            <span class="font-mono text-right text-slate-200 truncate max-w-[220px]">
+            <span class="text-zinc-400">Renderer</span>
+            <span class="spx-num text-right text-zinc-200 truncate max-w-[220px]">
               {backend?.toUpperCase() ?? '—'} · {rendererInfo}
             </span>
           </div>
           <div class="flex justify-between gap-2">
-            <span class="text-slate-400">Lokaler Speicher</span>
-            <span class="font-mono text-slate-200">
+            <span class="text-zinc-400">Ressourcen-Seed</span>
+            <span class="spx-num text-zinc-200">#{resourceSeed || '—'}</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-zinc-400">Lokaler Speicher</span>
+            <span class="spx-num text-zinc-200">
               {storage.usageMb != null ? `${storage.usageMb} MB` : '—'}
               {storage.quotaMb != null ? ` / ${Math.round(storage.quotaMb)} MB` : ''}
             </span>
           </div>
           <div class="flex items-center justify-between gap-2 pt-1">
-            <span class="text-slate-400">Persistenter Speicher</span>
+            <span class="text-zinc-400">Persistenter Speicher</span>
             {storage.persisted ? (
-              <span class="text-emerald-400 font-medium">Aktiv geschützt</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                GESCHÜTZT
+              </span>
             ) : (
               <button
                 type="button"
                 onClick={() => void requestPersistentStorage()}
-                class="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                class="rounded border border-white/20 bg-white/8 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white hover:bg-white/15 cursor-pointer"
               >
                 Schutz anfordern
               </button>
@@ -316,7 +320,7 @@ export function SettingsPanel({
           <button
             type="button"
             onClick={() => void triggerPwaInstall()}
-            class="mt-4 w-full min-h-[42px] rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 cursor-pointer"
+            class="mt-4 w-full min-h-[40px] rounded-lg bg-white px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-black transition hover:bg-zinc-200 cursor-pointer"
           >
             Als Offline-App (PWA) installieren
           </button>

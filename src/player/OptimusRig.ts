@@ -19,15 +19,220 @@ export interface OptimusRigFrameState {
   powerPercent: number;
 }
 
+export interface ArmPose {
+  posX: number;
+  posY: number;
+  posZ: number;
+  shoulderRotX: number;
+  shoulderRotY: number;
+  shoulderRotZ: number;
+  elbowRotX: number;
+}
+
+export interface OptimusKinematicsInput {
+  walkPhase: number;
+  idleTime: number;
+  moveBlend: number;
+  sprintBlend: number;
+  airBlend: number;
+  landingDip: number;
+  drillExtend: number;
+  cableBlend: number;
+  buildBlend: number;
+  isMining: boolean;
+}
+
+export interface OptimusKinematicsOutput {
+  left: ArmPose;
+  right: ArmPose;
+}
+
 /**
- * First-Person (POV) articulated Tesla Optimus-inspired robot arms with a physical
- * rotary core drill mounted in the right hand.
+ * Pure humanoid arm kinematics for the first-person Tesla Optimus robot:
+ * - At rest, both arms hang relaxed & angled downward at the sides (never rigidly stretched forward).
+ * - While walking/sprinting, shoulders swing in opposite-phase pendulum arcs with natural cross-body yaw
+ *   and dynamic elbow flexion (elbows bend on the forward swing and extend slightly on the backswing).
+ * - Contextual actions (drilling, cable wiring, building, 1/6 g airborne balance) blend smoothly.
+ */
+export function computeOptimusArmKinematics(input: OptimusKinematicsInput): OptimusKinematicsOutput {
+  const {
+    walkPhase,
+    idleTime,
+    moveBlend,
+    sprintBlend,
+    airBlend,
+    landingDip,
+    drillExtend,
+    cableBlend,
+    buildBlend,
+    isMining,
+  } = input;
+
+  // Natural humanoid pendulum swing cycle
+  const swingSin = Math.sin(walkPhase);
+  const strideBob = Math.abs(Math.cos(walkPhase)) * moveBlend * (0.014 + sprintBlend * 0.014);
+  const idleBreath = Math.sin(idleTime * 1.55);
+  const idleMicro = Math.cos(idleTime * 0.92);
+
+  // Left arm swings freely across a generous natural arc; damp slightly when holding cable spool
+  const leftFreeFactor = 1 - cableBlend * 0.65 - buildBlend * 0.45;
+  const leftSwingAmp = moveBlend * (0.42 + sprintBlend * 0.28) * leftFreeFactor;
+  const leftForward = Math.max(0, swingSin);
+  const leftBack = Math.max(0, -swingSin);
+
+  // Base idle pose: relaxed downward hang (positive rotX pitches +Z arm downward)
+  const leftIdleShoulderX = 0.56 + idleBreath * 0.018;
+  const leftIdleElbowX = -0.34 - idleBreath * 0.012;
+
+  // Blend toward raised utility poses for cable wiring / building
+  const leftToolLift = cableBlend * 0.62 + buildBlend * 0.34;
+  const leftShoulderRotX =
+    leftIdleShoulderX -
+    swingSin * leftSwingAmp -
+    leftToolLift -
+    airBlend * 0.22 -
+    drillExtend * 0.14 +
+    landingDip * 0.18;
+
+  const leftShoulderRotY =
+    0.16 +
+    swingSin * moveBlend * (0.14 + sprintBlend * 0.08) * leftFreeFactor +
+    cableBlend * 0.18 +
+    buildBlend * 0.1 -
+    airBlend * 0.08;
+
+  const leftShoulderRotZ =
+    0.11 +
+    swingSin * moveBlend * 0.09 * leftFreeFactor +
+    idleMicro * 0.012 +
+    airBlend * 0.1;
+
+  // Elbow bends naturally on forward swing and relaxes slightly on backswing
+  const leftElbowRotX =
+    leftIdleElbowX -
+    leftForward * moveBlend * (0.28 + sprintBlend * 0.26) * leftFreeFactor +
+    leftBack * moveBlend * 0.14 * leftFreeFactor -
+    sprintBlend * moveBlend * 0.18 * leftFreeFactor -
+    cableBlend * 0.14 -
+    airBlend * 0.12;
+
+  const leftPosX = -0.35 + cableBlend * 0.06 + buildBlend * 0.03 - airBlend * 0.03;
+  const leftPosY =
+    -0.34 -
+    strideBob -
+    landingDip * 0.045 +
+    idleBreath * 0.005 +
+    airBlend * 0.055 +
+    cableBlend * 0.09 +
+    buildBlend * 0.045 +
+    leftForward * moveBlend * 0.035 * leftFreeFactor;
+  const leftPosZ =
+    0.11 +
+    swingSin * moveBlend * (0.095 + sprintBlend * 0.045) * leftFreeFactor +
+    cableBlend * 0.09 +
+    buildBlend * 0.05;
+
+  // Right arm (carries rotary core drill at relaxed low-ready; swings in counter-phase to left arm)
+  const rightFreeFactor = 1 - drillExtend;
+  const rightSwingSin = -swingSin;
+  const rightForward = Math.max(0, rightSwingSin);
+  const rightBack = Math.max(0, -rightSwingSin);
+  const rightSwingAmp = moveBlend * (0.34 + sprintBlend * 0.24) * rightFreeFactor;
+
+  const vibX = isMining ? Math.sin(idleTime * 78) * 0.006 : 0;
+  const vibY = isMining ? Math.cos(idleTime * 64) * 0.005 : 0;
+  const vibZ = isMining ? Math.sin(idleTime * 52) * 0.011 : 0;
+
+  const rightIdleShoulderX = 0.44 - idleBreath * 0.015;
+  const rightIdleElbowX = -0.26 + idleBreath * 0.01;
+
+  // When drilling, smoothly raise right arm into active forward boring alignment
+  const rightActiveShoulderX = -0.02;
+  const rightActiveElbowX = -0.04;
+
+  const rightBaseShoulderX =
+    rightIdleShoulderX * rightFreeFactor + rightActiveShoulderX * drillExtend;
+  const rightBaseElbowX = rightIdleElbowX * rightFreeFactor + rightActiveElbowX * drillExtend;
+
+  const rightShoulderRotX =
+    rightBaseShoulderX -
+    rightSwingSin * rightSwingAmp +
+    (cableBlend * 0.14 + buildBlend * 0.12) * rightFreeFactor -
+    airBlend * 0.18 * rightFreeFactor +
+    landingDip * 0.15 * rightFreeFactor;
+
+  const rightShoulderRotY =
+    -0.17 -
+    rightSwingSin * moveBlend * (0.11 + sprintBlend * 0.06) * rightFreeFactor -
+    drillExtend * 0.11 +
+    airBlend * 0.07 * rightFreeFactor;
+
+  const rightShoulderRotZ =
+    -0.09 -
+    rightSwingSin * moveBlend * 0.07 * rightFreeFactor -
+    idleMicro * 0.01 +
+    drillExtend * 0.06 -
+    airBlend * 0.08 * rightFreeFactor;
+
+  const rightElbowRotX =
+    rightBaseElbowX -
+    rightForward * moveBlend * (0.22 + sprintBlend * 0.22) * rightFreeFactor +
+    rightBack * moveBlend * 0.11 * rightFreeFactor -
+    sprintBlend * moveBlend * 0.14 * rightFreeFactor -
+    airBlend * 0.08 * rightFreeFactor;
+
+  const rightPosX = 0.36 - drillExtend * 0.12 + airBlend * 0.025 * rightFreeFactor + vibX;
+  const rightPosY =
+    -0.33 -
+    strideBob * (1 - drillExtend * 0.75) -
+    landingDip * 0.04 * rightFreeFactor -
+    idleBreath * 0.004 +
+    airBlend * 0.045 * rightFreeFactor +
+    drillExtend * 0.1 +
+    rightForward * moveBlend * 0.028 * rightFreeFactor +
+    vibY;
+  const rightPosZ =
+    0.12 +
+    rightSwingSin * moveBlend * (0.08 + sprintBlend * 0.04) * rightFreeFactor +
+    drillExtend * 0.17 +
+    vibZ;
+
+  return {
+    left: {
+      posX: leftPosX,
+      posY: leftPosY,
+      posZ: leftPosZ,
+      shoulderRotX: leftShoulderRotX,
+      shoulderRotY: leftShoulderRotY,
+      shoulderRotZ: leftShoulderRotZ,
+      elbowRotX: leftElbowRotX,
+    },
+    right: {
+      posX: rightPosX,
+      posY: rightPosY,
+      posZ: rightPosZ,
+      shoulderRotX: rightShoulderRotX,
+      shoulderRotY: rightShoulderRotY,
+      shoulderRotZ: rightShoulderRotZ,
+      elbowRotX: rightElbowRotX,
+    },
+  };
+}
+
+interface ArticulatedArmNodes {
+  shoulderPivot: TransformNode;
+  elbowPivot: TransformNode;
+}
+
+/**
+ * First-Person (POV) articulated Tesla Optimus-inspired robot arms with shoulder + elbow
+ * pivots and a physical rotary core drill mounted in the right hand.
  * Rendered in renderingGroupId = 1 (with depth clear) so arms and drill never clip into rocks.
  */
 export class OptimusRig {
   private readonly root: TransformNode;
-  private readonly leftArm: TransformNode;
-  private readonly rightArm: TransformNode;
+  private readonly leftArm: ArticulatedArmNodes;
+  private readonly rightArm: ArticulatedArmNodes;
   private readonly drillHeadPivot: TransformNode;
   private readonly drillBitSpinNode: TransformNode;
   private readonly cableToolIndicator: Mesh;
@@ -39,7 +244,14 @@ export class OptimusRig {
 
   private walkPhase = 0;
   private idleTime = 0;
+  private moveBlend = 0;
+  private sprintBlend = 0;
+  private airBlend = 0;
+  private landingDip = 0;
+  private wasGrounded = true;
   private drillExtend = 0;
+  private cableBlend = 0;
+  private buildBlend = 0;
   private drillSpinAngle = 0;
   private currentVisible = true;
 
@@ -107,49 +319,53 @@ export class OptimusRig {
       return mesh;
     };
 
-    // Helper to build a sleek Optimus forearm + articulated mechanical hand
-    const buildOptimusArm = (side: -1 | 1, namePrefix: string): TransformNode => {
-      const armRoot = new TransformNode(`${namePrefix}_root`, scene);
-      armRoot.parent = this.root;
+    // Helper to build an articulated Optimus arm with separate shoulder and elbow pivots
+    const buildOptimusArm = (side: -1 | 1, namePrefix: string): ArticulatedArmNodes => {
+      const shoulderPivot = new TransformNode(`${namePrefix}_shoulderPivot`, scene);
+      shoulderPivot.parent = this.root;
 
-      // Upper arm segment entering from lower outer edge of visor
+      // Upper arm extending from shoulder forward/downward to the elbow joint
       const upperInner = MeshBuilder.CreateCylinder(
         `${namePrefix}_upperInner`,
-        { diameter: 0.082, height: 0.26, tessellation: 12 },
+        { diameter: 0.08, height: 0.26, tessellation: 12 },
         scene,
       );
-      upperInner.position.set(side * 0.04, -0.09, -0.14);
-      upperInner.rotation.x = Math.PI * 0.36;
-      upperInner.rotation.z = side * 0.16;
-      attach(upperInner, armRoot, carbonBlackMat);
+      upperInner.position.set(side * 0.015, -0.025, 0.05);
+      upperInner.rotation.x = Math.PI * 0.44;
+      upperInner.rotation.z = side * 0.08;
+      attach(upperInner, shoulderPivot, carbonBlackMat);
 
       const upperShell = MeshBuilder.CreateBox(
         `${namePrefix}_upperShell`,
-        { width: 0.095, height: 0.068, depth: 0.22 },
+        { width: 0.092, height: 0.066, depth: 0.21 },
         scene,
       );
-      upperShell.position.set(side * 0.048, -0.065, -0.13);
-      upperShell.rotation.x = -0.35;
-      upperShell.rotation.y = side * -0.14;
-      attach(upperShell, armRoot, shellWhiteMat);
+      upperShell.position.set(side * 0.022, 0.002, 0.055);
+      upperShell.rotation.x = -0.14;
+      upperShell.rotation.y = side * -0.08;
+      attach(upperShell, shoulderPivot, shellWhiteMat);
 
-      // Articulated spherical elbow servo joint
+      // Articulated elbow pivot (forearm + hand bend cleanly here!)
+      const elbowPivot = new TransformNode(`${namePrefix}_elbowPivot`, scene);
+      elbowPivot.parent = shoulderPivot;
+      elbowPivot.position.set(0, -0.032, 0.16);
+
       const elbow = MeshBuilder.CreateSphere(
         `${namePrefix}_elbow`,
         { diameter: 0.092, segments: 12 },
         scene,
       );
-      elbow.position.set(side * 0.022, -0.032, -0.01);
-      attach(elbow, armRoot, carbonBlackMat);
+      elbow.position.set(0, 0, 0);
+      attach(elbow, elbowPivot, carbonBlackMat);
 
       const elbowRing = MeshBuilder.CreateTorus(
         `${namePrefix}_elbowRing`,
         { diameter: 0.094, thickness: 0.014, tessellation: 16 },
         scene,
       );
-      elbowRing.position.set(side * 0.022, -0.032, -0.01);
+      elbowRing.position.set(0, 0, 0);
       elbowRing.rotation.z = Math.PI * 0.5;
-      attach(elbowRing, armRoot, jointMetalMat);
+      attach(elbowRing, elbowPivot, jointMetalMat);
 
       // Sculpted Optimus forearm: matte black structural core + pearl-white outer fairing
       const forearmCore = MeshBuilder.CreateCylinder(
@@ -157,26 +373,26 @@ export class OptimusRig {
         { diameterTop: 0.064, diameterBottom: 0.082, height: 0.28, tessellation: 12 },
         scene,
       );
-      forearmCore.position.set(0, -0.008, 0.14);
+      forearmCore.position.set(0, -0.004, 0.14);
       forearmCore.rotation.x = Math.PI * 0.5;
-      attach(forearmCore, armRoot, carbonBlackMat);
+      attach(forearmCore, elbowPivot, carbonBlackMat);
 
       const forearmShell = MeshBuilder.CreateBox(
         `${namePrefix}_forearmShell`,
         { width: 0.088, height: 0.066, depth: 0.24 },
         scene,
       );
-      forearmShell.position.set(side * 0.008, 0.016, 0.145);
-      attach(forearmShell, armRoot, shellWhiteMat);
+      forearmShell.position.set(side * 0.008, 0.018, 0.145);
+      attach(forearmShell, elbowPivot, shellWhiteMat);
 
-      // Wrist telemetry LED strip (shows live battery status right on Optimus's wrist!)
+      // Wrist telemetry LED strip (shows live battery status right on Optimus's wrist)
       const wristLed = MeshBuilder.CreateBox(
         `${namePrefix}_wristLed`,
         { width: 0.048, height: 0.009, depth: 0.055 },
         scene,
       );
-      wristLed.position.set(side * 0.006, 0.052, 0.22);
-      attach(wristLed, armRoot, this.statusLedMat);
+      wristLed.position.set(side * 0.006, 0.054, 0.22);
+      attach(wristLed, elbowPivot, this.statusLedMat);
 
       // Articulated wrist actuator
       const wrist = MeshBuilder.CreateCylinder(
@@ -184,9 +400,9 @@ export class OptimusRig {
         { diameter: 0.054, height: 0.04, tessellation: 10 },
         scene,
       );
-      wrist.position.set(0, 0.004, 0.285);
+      wrist.position.set(0, 0.006, 0.285);
       wrist.rotation.x = Math.PI * 0.5;
-      attach(wrist, armRoot, jointMetalMat);
+      attach(wrist, elbowPivot, jointMetalMat);
 
       // Robotic Palm + dorsal white armor plate
       const palm = MeshBuilder.CreateBox(
@@ -194,16 +410,16 @@ export class OptimusRig {
         { width: 0.078, height: 0.036, depth: 0.095 },
         scene,
       );
-      palm.position.set(0, 0.008, 0.345);
-      attach(palm, armRoot, carbonBlackMat);
+      palm.position.set(0, 0.01, 0.345);
+      attach(palm, elbowPivot, carbonBlackMat);
 
       const handPlate = MeshBuilder.CreateBox(
         `${namePrefix}_handPlate`,
         { width: 0.072, height: 0.016, depth: 0.078 },
         scene,
       );
-      handPlate.position.set(0, 0.028, 0.345);
-      attach(handPlate, armRoot, shellWhiteMat);
+      handPlate.position.set(0, 0.03, 0.345);
+      attach(handPlate, elbowPivot, shellWhiteMat);
 
       // 4 Articulated mechanical fingers + opposable thumb
       for (let f = 0; f < 4; f++) {
@@ -213,27 +429,25 @@ export class OptimusRig {
           { width: 0.013, height: 0.015, depth: 0.064 },
           scene,
         );
-        finger.position.set(fx, -0.002, 0.415);
+        finger.position.set(fx, 0, 0.415);
         finger.rotation.x = 0.28;
-        attach(finger, armRoot, carbonBlackMat);
+        attach(finger, elbowPivot, carbonBlackMat);
       }
       const thumb = MeshBuilder.CreateBox(
         `${namePrefix}_thumb`,
         { width: 0.015, height: 0.016, depth: 0.052 },
         scene,
       );
-      thumb.position.set(-side * 0.045, -0.004, 0.365);
+      thumb.position.set(-side * 0.045, -0.002, 0.365);
       thumb.rotation.y = side * 0.48;
       thumb.rotation.x = 0.18;
-      attach(thumb, armRoot, carbonBlackMat);
+      attach(thumb, elbowPivot, carbonBlackMat);
 
-      return armRoot;
+      return { shoulderPivot, elbowPivot };
     };
 
-    // 1. Left Optimus Arm (balance & cable-clamp utility hand)
+    // 1. Left Optimus Arm (natural balance & cable-clamp utility hand)
     this.leftArm = buildOptimusArm(-1, 'optimusLeftArm');
-    this.leftArm.position.set(-0.34, -0.27, 0.24);
-    this.leftArm.rotation.set(-0.08, 0.16, 0.06);
 
     // Subtle glowing cable-connector spool held in left hand only while wiring cables
     this.cableToolIndicator = MeshBuilder.CreateTorus(
@@ -241,19 +455,17 @@ export class OptimusRig {
       { diameter: 0.095, thickness: 0.018, tessellation: 16 },
       scene,
     );
-    this.cableToolIndicator.position.set(0.01, 0.042, 0.39);
+    this.cableToolIndicator.position.set(0.01, 0.044, 0.39);
     this.cableToolIndicator.rotation.x = Math.PI * 0.35;
-    attach(this.cableToolIndicator, this.leftArm, this.drillLedMat);
+    attach(this.cableToolIndicator, this.leftArm.elbowPivot, this.drillLedMat);
     this.cableToolIndicator.isVisible = false;
 
     // 2. Right Optimus Arm + Physical Lunar Rotary Core Drill (Bohrer)
     this.rightArm = buildOptimusArm(1, 'optimusRightArm');
-    this.rightArm.position.set(0.35, -0.26, 0.24);
-    this.rightArm.rotation.set(-0.05, -0.18, -0.04);
 
     this.drillHeadPivot = new TransformNode('optimusDrillPivot', scene);
-    this.drillHeadPivot.parent = this.rightArm;
-    this.drillHeadPivot.position.set(-0.01, 0.02, 0.38);
+    this.drillHeadPivot.parent = this.rightArm.elbowPivot;
+    this.drillHeadPivot.position.set(-0.01, 0.022, 0.38);
 
     // Drill motor housing & pistol grip collar
     const motorHousing = MeshBuilder.CreateCylinder(
@@ -329,6 +541,40 @@ export class OptimusRig {
       flute.rotation.x = 0.08;
       attach(flute, this.drillBitSpinNode, drillAccentMat);
     }
+
+    // Apply initial relaxed idle pose
+    this.applyPose(
+      computeOptimusArmKinematics({
+        walkPhase: 0,
+        idleTime: 0,
+        moveBlend: 0,
+        sprintBlend: 0,
+        airBlend: 0,
+        landingDip: 0,
+        drillExtend: 0,
+        cableBlend: 0,
+        buildBlend: 0,
+        isMining: false,
+      }),
+    );
+  }
+
+  private applyPose(pose: OptimusKinematicsOutput): void {
+    this.leftArm.shoulderPivot.position.set(pose.left.posX, pose.left.posY, pose.left.posZ);
+    this.leftArm.shoulderPivot.rotation.set(
+      pose.left.shoulderRotX,
+      pose.left.shoulderRotY,
+      pose.left.shoulderRotZ,
+    );
+    this.leftArm.elbowPivot.rotation.x = pose.left.elbowRotX;
+
+    this.rightArm.shoulderPivot.position.set(pose.right.posX, pose.right.posY, pose.right.posZ);
+    this.rightArm.shoulderPivot.rotation.set(
+      pose.right.shoulderRotX,
+      pose.right.shoulderRotY,
+      pose.right.shoulderRotZ,
+    );
+    this.rightArm.elbowPivot.rotation.x = pose.right.elbowRotX;
   }
 
   public setVisible(visible: boolean): void {
@@ -360,67 +606,62 @@ export class OptimusRig {
       this.statusLedMat.emissiveColor.set(0.2, 0.88, 1.0);
     }
 
-    // Walk/sprint arm swing phase synced with lunar stride
-    const moving = state.grounded && state.speed > 0.35;
-    if (moving) {
-      this.walkPhase += dt * (state.sprinting ? 8.2 : 5.4);
-    } else {
-      // Smoothly relax walk phase amplitude via speed scale
-      this.walkPhase += dt * 1.1;
+    // Smoothly blend gait, sprint, airborne, landing impulse, and tool poses
+    const smooth = (current: number, target: number, rate: number) =>
+      current + (target - current) * (1 - Math.exp(-rate * dt));
+
+    const moving = state.grounded && state.speed > 0.25;
+    const targetMoveBlend = moving ? Math.min(1, state.speed / 4.2) : 0;
+    const targetSprintBlend = moving && state.sprinting ? 1 : 0;
+
+    this.moveBlend = smooth(this.moveBlend, targetMoveBlend, moving ? 9.5 : 6.5);
+    this.sprintBlend = smooth(this.sprintBlend, targetSprintBlend, 7.5);
+    this.airBlend = smooth(this.airBlend, state.grounded ? 0 : 1, 7.0);
+    this.drillExtend = smooth(this.drillExtend, state.isMining ? 1 : 0, 12.0);
+    this.cableBlend = smooth(this.cableBlend, state.cableMode ? 1 : 0, 9.0);
+    this.buildBlend = smooth(this.buildBlend, state.buildMode && !state.cableMode ? 1 : 0, 8.5);
+
+    // Subtle touchdown impulse when landing from a 1/6 g hop
+    if (state.grounded && !this.wasGrounded) {
+      this.landingDip = 1.0;
     }
+    this.wasGrounded = state.grounded;
+    this.landingDip = smooth(this.landingDip, 0, 9.0);
 
-    const moveNorm = Math.min(1, state.speed / 6.5);
-    const swing = moving ? Math.sin(this.walkPhase) * (0.045 + moveNorm * 0.055) : 0;
-    const bob = moving ? Math.abs(Math.cos(this.walkPhase)) * (0.014 + moveNorm * 0.022) : 0;
-    const idleSway = Math.sin(this.idleTime * 1.6) * 0.005;
-    const airRaise = state.grounded ? 0 : 0.048;
-
-    // Smoothly extend & spin the physical rotary drill when mining
-    const targetExtend = state.isMining ? 1 : 0;
-    this.drillExtend += (targetExtend - this.drillExtend) * Math.min(1, dt * 11);
+    // Advance walk phase proportionally to actual speed so stride cadence feels grounded
+    if (this.moveBlend > 0.02) {
+      const cadence = 4.6 + this.moveBlend * 1.4 + this.sprintBlend * 2.8;
+      this.walkPhase += dt * cadence;
+    }
 
     if (state.isMining) {
       this.drillSpinAngle += dt * 44;
       this.drillLedMat.emissiveColor.set(1.0, 0.72, 0.18);
     } else {
-      this.drillSpinAngle += dt * 0.4; // subtle idle servo readiness
+      this.drillSpinAngle += dt * 0.4;
       this.drillLedMat.emissiveColor.set(0.24, 0.85, 1.0);
     }
     this.drillBitSpinNode.rotation.z = this.drillSpinAngle;
 
-    // Mechanical drill recoil vibration during rock boring
-    const vibX = state.isMining ? Math.sin(this.idleTime * 78) * 0.007 : 0;
-    const vibY = state.isMining ? Math.cos(this.idleTime * 64) * 0.006 : 0;
-    const vibZ = state.isMining ? Math.sin(this.idleTime * 52) * 0.012 : 0;
+    const pose = computeOptimusArmKinematics({
+      walkPhase: this.walkPhase,
+      idleTime: this.idleTime,
+      moveBlend: this.moveBlend,
+      sprintBlend: this.sprintBlend,
+      airBlend: this.airBlend,
+      landingDip: this.landingDip,
+      drillExtend: this.drillExtend,
+      cableBlend: this.cableBlend,
+      buildBlend: this.buildBlend,
+      isMining: state.isMining,
+    });
 
-    // Left arm pose (swings opposite to right arm, raises in Cable / Build mode)
-    const cableLift = state.cableMode ? 0.07 : state.buildMode ? 0.035 : 0;
-    this.leftArm.position.set(
-      -0.33 + (state.cableMode ? 0.05 : 0),
-      -0.27 - bob + idleSway + airRaise + cableLift,
-      0.24 + swing * 0.9 + (state.cableMode ? 0.06 : 0),
-    );
-    this.leftArm.rotation.set(
-      -0.08 + swing * 1.25 - (state.grounded ? 0 : 0.18) - cableLift * 1.2,
-      0.16 + (state.cableMode ? 0.18 : 0),
-      0.06,
-    );
+    this.applyPose(pose);
+
     this.cableToolIndicator.isVisible = state.visible && state.cableMode;
     if (state.cableMode) {
       this.cableToolIndicator.rotation.z = this.idleTime * 2.2;
     }
-
-    // Right arm + Drill pose (swings during walk/sprint, thrusts toward target when drilling)
-    const drillX = 0.34 - this.drillExtend * 0.13 + vibX;
-    const drillY = -0.26 - bob * (1 - this.drillExtend * 0.7) - idleSway + airRaise * (1 - this.drillExtend) + this.drillExtend * 0.07 + vibY;
-    const drillZ = 0.24 - swing * 0.85 * (1 - this.drillExtend) + this.drillExtend * 0.15 + vibZ;
-
-    this.rightArm.position.set(drillX, drillY, drillZ);
-    this.rightArm.rotation.set(
-      -0.05 - swing * 1.15 * (1 - this.drillExtend) + this.drillExtend * 0.05 - (state.grounded ? 0 : 0.15),
-      -0.18 - this.drillExtend * 0.12,
-      -0.04 + this.drillExtend * 0.06,
-    );
   }
 
   public dispose(): void {
@@ -428,8 +669,10 @@ export class OptimusRig {
     for (const mat of this.materials) mat.dispose();
     this.drillBitSpinNode.dispose();
     this.drillHeadPivot.dispose();
-    this.leftArm.dispose();
-    this.rightArm.dispose();
+    this.leftArm.elbowPivot.dispose();
+    this.leftArm.shoulderPivot.dispose();
+    this.rightArm.elbowPivot.dispose();
+    this.rightArm.shoulderPivot.dispose();
     this.root.dispose();
   }
 }

@@ -44,6 +44,9 @@ function syncTelemetryNow() {
 
 async function persistSave(silent = false): Promise<void> {
   if (!sceneController) return;
+  if (sceneController.getStats().suit.incapacitated) {
+    return;
+  }
   try {
     const snapshot = sceneController.buildSaveSnapshot();
     await saveGameToIndexedDb(snapshot);
@@ -183,10 +186,12 @@ function handleCraftRecipe(recipeId: FieldRecipe['id']) {
   }
 }
 
-function handleEmergencyRescue() {
-  sceneController?.emergencyRescue();
+async function handlePermadeathRestart() {
+  if (!sceneController) return;
+  await clearSavedGame();
+  sceneController.restartAfterPermadeath();
+  gameStore.getState().setLastSavedAt(null);
   syncTelemetryNow();
-  void persistSave(true);
 }
 
 function handleSaveNow() {
@@ -220,7 +225,7 @@ async function handleImportSaveFile(file: File) {
 async function handleResetWorld() {
   if (!sceneController) return;
   await clearSavedGame();
-  sceneController.resetWorldState();
+  sceneController.resetWorldState('manual');
   gameStore.getState().setLastSavedAt(null);
   syncTelemetryNow();
   gameStore.getState().setSettingsOpen(false);
@@ -253,7 +258,7 @@ if (hudRoot) {
       onTouchMineChange={handleTouchMineChange}
       onUseConsumable={handleUseConsumable}
       onCraftRecipe={handleCraftRecipe}
-      onEmergencyRescue={handleEmergencyRescue}
+      onPermadeathRestart={() => void handlePermadeathRestart()}
       onSaveNow={handleSaveNow}
       onExportSave={handleExportSave}
       onImportSaveFile={(file) => void handleImportSaveFile(file)}
@@ -273,10 +278,17 @@ async function bootstrapEngine(): Promise<void> {
 
   try {
     const initialQuality = gameStore.getState().quality;
-    const [engineResult, savedGame] = await Promise.all([
+    const [engineResult, rawSavedGame] = await Promise.all([
       createLunarEngine(canvas, initialQuality),
       loadGameFromIndexedDb(),
     ]);
+
+    // Enforce Permadeath on boot: never restore a destroyed unit
+    let savedGame = rawSavedGame;
+    if (savedGame && savedGame.suit.health <= 0) {
+      await clearSavedGame();
+      savedGame = null;
+    }
 
     const { engine, backend, rendererInfo, effectiveQuality } = engineResult;
     if (effectiveQuality !== initialQuality) {
@@ -290,6 +302,14 @@ async function bootstrapEngine(): Promise<void> {
         gameStore.getState().setInventoryOpen(!current);
       },
       onNotice: (msg) => showNotice(msg),
+      onPermadeath: () => {
+        void clearSavedGame();
+        gameStore.getState().setLastSavedAt(null);
+        gameStore.getState().setSettingsOpen(false);
+        gameStore.getState().setInventoryOpen(false);
+        syncTelemetryNow();
+        showNotice('SYSTEMVERLUST — Spielstand gelöscht (Permadeath).');
+      },
     });
 
     const initialState = gameStore.getState();

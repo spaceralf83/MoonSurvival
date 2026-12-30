@@ -53,7 +53,7 @@ import {
   ResourceNodeManager,
   type TargetedResourceNode,
 } from '../world/ResourceNodeManager';
-import { ICE_CRATER_THRESHOLD } from '../world/resourceNodes';
+import { generateFreshResourceSeed, ICE_CRATER_THRESHOLD } from '../world/resourceNodes';
 import {
   canAffordModule,
   deductModuleCost,
@@ -251,12 +251,15 @@ export interface MoonSceneStats {
   rover: RoverTelemetry;
   inRover: boolean;
   nearRover: boolean;
+  playTimeSec: number;
+  resourceSeed: number;
 }
 
 export interface MoonSceneCallbacks {
   onPointerLockChange?: (locked: boolean) => void;
   onInventoryToggle?: () => void;
   onNotice?: (message: string) => void;
+  onPermadeath?: () => void;
 }
 
 export interface MoonSceneController {
@@ -284,10 +287,10 @@ export interface MoonSceneController {
   cancelCableStart: () => void;
   useConsumable: (item: 'o2_canister' | 'battery_cell') => boolean;
   craftRecipe: (recipeId: FieldRecipe['id']) => boolean;
-  emergencyRescue: () => void;
+  restartAfterPermadeath: () => void;
   buildSaveSnapshot: () => MoonSaveData;
   applySaveSnapshot: (save: MoonSaveData) => void;
-  resetWorldState: () => void;
+  resetWorldState: (reason?: 'permadeath' | 'manual') => void;
   toggleInspector: () => Promise<boolean>;
   stepAndRender: () => void;
   getStats: () => MoonSceneStats;
@@ -312,6 +315,7 @@ export async function createMoonScene(
   callbacks: MoonSceneCallbacks = {},
 ): Promise<MoonSceneController> {
   const worldSeed = initialSave?.worldSeed ?? DEFAULT_WORLD_SEED;
+  let resourceSeed = initialSave?.resourceSeed ?? worldSeed;
   const scene = new Scene(engine);
   scene.preventDefaultOnPointerDown = false;
   scene.preventDefaultOnPointerUp = false;
@@ -395,7 +399,12 @@ export async function createMoonScene(
   const terrain = new TerrainChunkManager(scene, initialQuality, shadowGen, worldSeed);
   terrain.ensureSpawnChunkReady();
 
-  const resources = new ResourceNodeManager(scene, worldSeed, initialSave?.depletedNodeIds ?? []);
+  const resources = new ResourceNodeManager(
+    scene,
+    worldSeed,
+    initialSave?.depletedNodeIds ?? [],
+    resourceSeed,
+  );
   const building = new BaseBuildingManager(scene, shadowGen, worldSeed);
   building.setStarshipAnchor(starship.terminalPosition, starship.groundY);
   const rover = new LunarRoverController(scene, shadowGen, worldSeed);
@@ -403,6 +412,7 @@ export async function createMoonScene(
 
   // 7. Robot Survival, Inventory, Build/Cable Mode, Tech Tiers, Lunar Cycle & Base Network state
   let suit: SuitVitals = createInitialSuitVitals();
+  let permadeathTriggered = false;
   let inventory: InventoryMap = createDefaultInventory();
   let playTimeSec = 0;
   let targetNode: TargetedResourceNode | null = null;
@@ -499,13 +509,15 @@ export async function createMoonScene(
       health: save.suit.health,
       incapacitated: save.suit.health <= 0,
     };
+    permadeathTriggered = suit.incapacitated;
     inventory = { ...save.inventory };
     playTimeSec = save.playTimeSec;
     baseStoredEnergy = save.baseStoredEnergy ?? 0;
+    resourceSeed = save.resourceSeed ?? save.worldSeed;
 
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
-    resources.setDepletedNodeIds(save.depletedNodeIds, p.x, p.z);
+    resources.setDepletedNodeIds(save.depletedNodeIds, p.x, p.z, resourceSeed);
     building.restoreModules(save.placedModules ?? []);
     building.restoreCables(save.powerCables ?? []);
     baseSim = stepBaseSimulation({
@@ -874,21 +886,7 @@ export async function createMoonScene(
     return true;
   };
 
-  const emergencyRescue = () => {
-    if (inRover) {
-      rover.setOccupied(false);
-      scene.activeCamera = player.camera;
-      inRover = false;
-    }
-    player.respawnAtLander();
-    suit = createInitialSuitVitals();
-    const p = player.getPosition();
-    terrain.update(p.x, p.z, true);
-    resources.updateStreaming(p.x, p.z, true);
-    callbacks.onNotice?.('Optimus zum SpaceX Starship zurückgeführt & geladen.');
-  };
-
-  const resetWorldState = () => {
+  const resetWorldState = (reason: 'permadeath' | 'manual' = 'manual') => {
     if (inRover) {
       rover.setOccupied(false);
       scene.activeCamera = player.camera;
@@ -899,23 +897,37 @@ export async function createMoonScene(
     lunarCyclePhase = INITIAL_LUNAR_CYCLE_PHASE;
     cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
     suit = createInitialSuitVitals();
+    permadeathTriggered = false;
     inventory = createDefaultInventory();
     playTimeSec = 0;
     baseStoredEnergy = 0;
     prevUnlockedTier = 1;
     selectedBuildTier = 1;
     selectedModuleKind = 'solar_panel';
+    targetNode = null;
+    isMiningNow = false;
     setBuildMode(false);
     building.restoreModules([]);
     building.restoreCables([]);
     baseSim = createEmptyBaseSimState();
     syncBaseConduits(true);
 
+    // Permadeath & fresh start: regenerate the entire lunar resource distribution
+    resourceSeed = generateFreshResourceSeed(resourceSeed);
+
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
-    resources.setDepletedNodeIds([], p.x, p.z);
+    resources.regenerateWithSeed(resourceSeed, p.x, p.z);
     applyCycleLighting(p.x, p.y, p.z);
-    callbacks.onNotice?.('Neue Mond-Mission am Starship gestartet.');
+    callbacks.onNotice?.(
+      reason === 'permadeath'
+        ? 'PERMADEATH — Neue Optimus-Einheit gestartet, Ressourcenkarte neu generiert.'
+        : 'Frische Mond-Mission gestartet — Ressourcen neu verteilt.',
+    );
+  };
+
+  const restartAfterPermadeath = () => {
+    resetWorldState('permadeath');
   };
 
   const buildSaveSnapshot = (): MoonSaveData => {
@@ -932,6 +944,7 @@ export async function createMoonScene(
       slotId: AUTOSAVE_SLOT_ID,
       saveName: 'Starship-Mission',
       worldSeed,
+      resourceSeed,
       savedAt: Date.now(),
       playTimeSec: Math.round(playTimeSec),
       player: savedPlayer,
@@ -1208,6 +1221,18 @@ export async function createMoonScene(
       player.setLampEnabled(false);
     }
 
+    if (suit.incapacitated && !permadeathTriggered) {
+      permadeathTriggered = true;
+      setBuildMode(false);
+      isMiningNow = false;
+      targetNode = null;
+      resources.updateMining(false, null, drillOrigin, 0);
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+      callbacks.onPermadeath?.();
+    }
+
     // Animate visible First-Person Tesla Optimus arms & spinning rotary core drill
     player.updateOptimusRig({
       dtSec,
@@ -1265,7 +1290,7 @@ export async function createMoonScene(
     cancelCableStart: clearCableSelection,
     useConsumable,
     craftRecipe,
-    emergencyRescue,
+    restartAfterPermadeath,
     buildSaveSnapshot,
     applySaveSnapshot,
     resetWorldState,
@@ -1302,6 +1327,8 @@ export async function createMoonScene(
         rover: rover.getTelemetry(),
         inRover,
         nearRover: !inRover && rover.isNearPosition(pPos.x, pPos.z),
+        playTimeSec: Math.round(playTimeSec),
+        resourceSeed,
       };
     },
     dispose: () => {

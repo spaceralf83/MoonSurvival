@@ -30,6 +30,8 @@ export interface MoonSaveData {
   slotId: string;
   saveName: string;
   worldSeed: number;
+  /** Independent seed for procedural resource vein distribution (regenerated on permadeath). */
+  resourceSeed?: number;
   savedAt: number;
   playTimeSec: number;
   player: SavedPlayerState;
@@ -146,6 +148,11 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
         : ((obj.lunarCyclePhase % 1) + 1) % 1
       : INITIAL_LUNAR_CYCLE_PHASE;
 
+  const resourceSeedField =
+    typeof obj.resourceSeed === 'number' && Number.isFinite(obj.resourceSeed)
+      ? { resourceSeed: Math.floor(obj.resourceSeed) }
+      : {};
+
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     slotId: typeof obj.slotId === 'string' && obj.slotId ? obj.slotId : AUTOSAVE_SLOT_ID,
@@ -154,6 +161,7 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       typeof obj.worldSeed === 'number' && Number.isFinite(obj.worldSeed)
         ? Math.floor(obj.worldSeed)
         : DEFAULT_WORLD_SEED,
+    ...resourceSeedField,
     savedAt: typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) ? obj.savedAt : Date.now(),
     playTimeSec: clampNum(obj.playTimeSec, 0, 0, 1e9),
     player: {

@@ -16,11 +16,10 @@ export interface ResourceNodeSpec {
 }
 
 /**
- * Only two modest geological starter outcrops outside the Starship blast apron
- * (Regolith + Ilmenite Ore). Water Ice is NEVER placed in sunlit open plains —
- * the Optimus robot must explore genuine sheltered/shadowed craters to drill Ice!
+ * Default coordinates for the two starter outcrops outside the Starship blast apron
+ * when using the default resourceSeed === worldSeed.
  */
-const STARTER_NODES: ReadonlyArray<{
+const DEFAULT_STARTER_NODES: ReadonlyArray<{
   id: string;
   kind: ResourceKind;
   x: number;
@@ -41,24 +40,86 @@ const MIN_NODE_SPACING_M = 20.0;
 const MAX_NODES_PER_CHUNK = 2;
 
 /**
+ * Generates a fresh positive 31-bit resource distribution seed guaranteed to differ
+ * from `previousSeed` (used on permadeath / fresh mission restarts).
+ */
+export function generateFreshResourceSeed(previousSeed?: number): number {
+  let candidate = Math.floor(Math.random() * 0x7fffffff) + 1;
+  if (previousSeed !== undefined && candidate === previousSeed) {
+    candidate = ((candidate + 2654435761) & 0x7fffffff) || 1;
+  }
+  return candidate;
+}
+
+/**
+ * Computes the two starter outcrops around the Starship apron.
+ * When `resourceSeed === worldSeed`, returns the classic starter coordinates;
+ * on fresh permadeath seeds, repositions them deterministically around the landing zone.
+ */
+function getStarterNodesForSeed(
+  worldSeed: number,
+  resourceSeed: number,
+): ReadonlyArray<{
+  id: string;
+  kind: ResourceKind;
+  x: number;
+  z: number;
+  yieldAmount: number;
+  rotationY: number;
+}> {
+  if (resourceSeed === worldSeed) {
+    return DEFAULT_STARTER_NODES.map((n) => ({ ...n, rotationY: 0.7 }));
+  }
+
+  const angle0 = hash2D(1, 7, resourceSeed) * Math.PI * 2;
+  const dist0 = 13.5 + hash2D(2, 13, resourceSeed) * 4.2;
+  const angle1 = angle0 + Math.PI * (0.78 + hash2D(3, 19, resourceSeed) * 0.44);
+  const dist1 = 13.5 + hash2D(4, 29, resourceSeed) * 4.5;
+
+  return [
+    {
+      id: 'starter:regolith:0',
+      kind: 'regolith',
+      x: Math.round(Math.cos(angle0) * dist0 * 10) / 10,
+      z: Math.round(Math.sin(angle0) * dist0 * 10) / 10,
+      yieldAmount: 4,
+      rotationY: hash2D(5, 31, resourceSeed) * Math.PI * 2,
+    },
+    {
+      id: 'starter:ore:1',
+      kind: 'ore',
+      x: Math.round(Math.cos(angle1) * dist1 * 10) / 10,
+      z: Math.round(Math.sin(angle1) * dist1 * 10) / 10,
+      yieldAmount: 4,
+      rotationY: hash2D(6, 37, resourceSeed) * Math.PI * 2,
+    },
+  ];
+}
+
+/**
  * Generates sparse, geologically realistic lunar resource veins for chunk (cx, cz):
  * - Water Ice: EXCLUSIVELY inside deep, sheltered/shadowed craters (craterDelta <= -1.25)
  * - Ilmenite Titanium Ore: dark basaltic maria (highlandFactor < 0.44) & raised crater ejecta rims (craterDelta >= 0.22)
  * - Silicate Regolith: sparse anorthosite highland slopes & crater flanks
+ *
+ * `worldSeed` controls the lunar terrain heightmap & crater geology, while `resourceSeed`
+ * independently controls resource placement so permadeath restarts regenerate a fresh resource map.
  */
 export function generateChunkResourceNodes(
   cx: number,
   cz: number,
-  seed: number = DEFAULT_WORLD_SEED,
+  worldSeed: number = DEFAULT_WORLD_SEED,
+  resourceSeed: number = worldSeed,
 ): ResourceNodeSpec[] {
   const nodes: ResourceNodeSpec[] = [];
 
   // Two reachable starter outcrops (Regolith + Ore) outside the Starship blast apron
-  for (const starter of STARTER_NODES) {
+  const starterNodes = getStarterNodesForSeed(worldSeed, resourceSeed);
+  for (const starter of starterNodes) {
     const scx = Math.floor(starter.x / CHUNK_SIZE);
     const scz = Math.floor(starter.z / CHUNK_SIZE);
     if (scx === cx && scz === cz) {
-      const surface = sampleLunarSurface(starter.x, starter.z, seed);
+      const surface = sampleLunarSurface(starter.x, starter.z, worldSeed);
       nodes.push({
         id: starter.id,
         kind: starter.kind,
@@ -66,14 +127,14 @@ export function generateChunkResourceNodes(
         y: surface.height,
         z: starter.z,
         scale: 1.05,
-        rotationY: 0.7,
+        rotationY: starter.rotationY,
         yieldAmount: starter.yieldAmount,
         maxHp: starter.kind === 'ore' ? 115 : 95,
       });
     }
   }
 
-  const chunkSeed = (seed + Math.imul(cx, 2654435761)) ^ Math.imul(cz, 2246822519);
+  const chunkSeed = (resourceSeed + Math.imul(cx, 2654435761)) ^ Math.imul(cz, 2246822519);
   const originX = cx * CHUNK_SIZE;
   const originZ = cz * CHUNK_SIZE;
 
@@ -100,7 +161,7 @@ export function generateChunkResourceNodes(
     }
     if (tooClose) continue;
 
-    const surface = sampleLunarSurface(x, z, seed);
+    const surface = sampleLunarSurface(x, z, worldSeed);
     const roll = hash2D(i, 41, chunkSeed);
     let kind: ResourceKind | null = null;
 

@@ -117,12 +117,12 @@ export function stepSuitSimulation(prev: SuitVitals, ctx: SuitStepContext): Suit
     powerRatePerSec = 3.5;
     power = clamp(power + powerRatePerSec * dt, 0, 100);
   } else {
-    const standbyDrain = 0.14 + thermalLoad * 0.28;
-    // Proportional actuator energy cost: walking drains moderately, sprinting drains rapidly
-    const movementDrain = speed * (ctx.isSprinting ? 0.38 : 0.24) + (ctx.isSprinting ? 0.55 : 0);
-    const thrusterDrain = ctx.jetpackActive ? 3.2 : 0;
-    const lampDrain = ctx.lampOn ? 0.22 : 0;
-    const drillDrain = ctx.isMining ? 2.35 : 0;
+    const standbyDrain = 0.07 + thermalLoad * 0.14;
+    // Proportional actuator energy cost (50% reduced for longer lunar EVA range)
+    const movementDrain = speed * (ctx.isSprinting ? 0.19 : 0.12) + (ctx.isSprinting ? 0.275 : 0);
+    const thrusterDrain = ctx.jetpackActive ? 1.6 : 0;
+    const lampDrain = ctx.lampOn ? 0.11 : 0;
+    const drillDrain = ctx.isMining ? 1.175 : 0;
 
     powerRatePerSec = -(standbyDrain + movementDrain + thrusterDrain + lampDrain + drillDrain);
     power = clamp(power + powerRatePerSec * dt, 0, 100);

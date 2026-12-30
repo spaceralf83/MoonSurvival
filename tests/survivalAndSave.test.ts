@@ -53,8 +53,8 @@ describe('Optimus Robot Energy Survival Simulation', () => {
     // Robot does not breathe oxygen
     expect(idleRobot.oxygen).toBe(100);
     expect(movingRobot.oxygen).toBe(100);
-    // Moving & sprinting drains significantly more battery energy than standing still
-    expect(movingRobot.power).toBeLessThan(idleRobot.power - 8);
+    // Moving & sprinting drains significantly more battery energy than standing still (50% reduced drain)
+    expect(movingRobot.power).toBeLessThan(idleRobot.power - 5);
     expect(movingRobot.powerRatePerSec).toBeLessThan(idleRobot.powerRatePerSec);
 
     // Standing near a powered Charging Dock / Base recharges Optimus rapidly

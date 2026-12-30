@@ -105,6 +105,9 @@ interface LunarSkyHandle {
   skyRoot: TransformNode;
   earthMesh: Mesh;
   cloudMesh: Mesh;
+  sunPivot: TransformNode;
+  sunInnerMat: StandardMaterial;
+  sunOuterMat: StandardMaterial;
 }
 
 /**
@@ -217,7 +220,56 @@ function createLunarSky(scene: Scene): LunarSkyHandle {
   atmoMat.disableLighting = true;
   atmo.material = atmoMat;
 
-  return { skyRoot, earthMesh: earth, cloudMesh };
+  // Blazing stellar Sun (photosphere + inner corona + outer glare) aligned with DirectionalLight
+  const sunPivot = new TransformNode('lunarSunPivot', scene);
+  sunPivot.parent = skyRoot;
+
+  const sunCore = MeshBuilder.CreateSphere('lunarSunCore', { diameter: 14.5, segments: 24 }, scene);
+  sunCore.parent = sunPivot;
+  sunCore.isPickable = false;
+  sunCore.alwaysSelectAsActiveMesh = true;
+  const sunCoreMat = new StandardMaterial('lunarSunCoreMat', scene);
+  sunCoreMat.emissiveColor = new Color3(1.0, 0.99, 0.95);
+  sunCoreMat.diffuseColor = Color3.Black();
+  sunCoreMat.specularColor = Color3.Black();
+  sunCoreMat.disableLighting = true;
+  sunCore.material = sunCoreMat;
+
+  const sunInnerHalo = MeshBuilder.CreateSphere(
+    'lunarSunInnerHalo',
+    { diameter: 25, segments: 20 },
+    scene,
+  );
+  sunInnerHalo.parent = sunPivot;
+  sunInnerHalo.isPickable = false;
+  sunInnerHalo.alwaysSelectAsActiveMesh = true;
+  const sunInnerMat = new StandardMaterial('lunarSunInnerHaloMat', scene);
+  sunInnerMat.emissiveColor = new Color3(1.0, 0.94, 0.78);
+  sunInnerMat.diffuseColor = Color3.Black();
+  sunInnerMat.specularColor = Color3.Black();
+  sunInnerMat.alpha = 0.28;
+  sunInnerMat.alphaMode = 1; // ALPHA_ADD
+  sunInnerMat.disableLighting = true;
+  sunInnerHalo.material = sunInnerMat;
+
+  const sunOuterHalo = MeshBuilder.CreateSphere(
+    'lunarSunOuterHalo',
+    { diameter: 44, segments: 18 },
+    scene,
+  );
+  sunOuterHalo.parent = sunPivot;
+  sunOuterHalo.isPickable = false;
+  sunOuterHalo.alwaysSelectAsActiveMesh = true;
+  const sunOuterMat = new StandardMaterial('lunarSunOuterHaloMat', scene);
+  sunOuterMat.emissiveColor = new Color3(1.0, 0.86, 0.62);
+  sunOuterMat.diffuseColor = Color3.Black();
+  sunOuterMat.specularColor = Color3.Black();
+  sunOuterMat.alpha = 0.11;
+  sunOuterMat.alphaMode = 1; // ALPHA_ADD
+  sunOuterMat.disableLighting = true;
+  sunOuterHalo.material = sunOuterMat;
+
+  return { skyRoot, earthMesh: earth, cloudMesh, sunPivot, sunInnerMat, sunOuterMat };
 }
 
 export interface TargetedBaseModuleInfo {
@@ -455,12 +507,27 @@ export async function createMoonScene(
     );
     sunLight.direction.copyFrom(sunDirection);
     sunLight.position.set(
-      anchorX - sunDirection.x * 54,
-      anchorY - sunDirection.y * 54,
-      anchorZ - sunDirection.z * 54,
+      anchorX - sunDirection.x * 84,
+      anchorY - sunDirection.y * 84,
+      anchorZ - sunDirection.z * 84,
     );
     sunLight.intensity = cycleSnapshot.sunIntensity;
     earthshine.intensity = cycleSnapshot.earthshineIntensity;
+
+    // Place the visible stellar Sun at the exact origin of the directional sunlight
+    const sunOrbitDist = 310;
+    sky.sunPivot.position.set(
+      cycleSnapshot.sunSkyPosition.x * sunOrbitDist,
+      cycleSnapshot.sunSkyPosition.y * sunOrbitDist,
+      cycleSnapshot.sunSkyPosition.z * sunOrbitDist,
+    );
+    const sunVisible = cycleSnapshot.sunElevation > -0.06;
+    sky.sunPivot.setEnabled(sunVisible);
+    if (sunVisible) {
+      const glare = 0.25 + cycleSnapshot.sunlightFactor * 0.75;
+      sky.sunInnerMat.alpha = 0.28 * glare;
+      sky.sunOuterMat.alpha = 0.11 * glare;
+    }
   };
 
   const syncBaseConduits = (force = false) => {

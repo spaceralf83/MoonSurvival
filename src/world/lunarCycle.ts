@@ -15,6 +15,8 @@ export interface LunarCycleSnapshot {
   sunlightFactor: number;
   /** Normalized directional light vector pointing FROM sun TOWARD surface. */
   sunDirection: { x: number; y: number; z: number };
+  /** Normalized vector pointing FROM surface TOWARD the visible stellar Sun in the sky dome. */
+  sunSkyPosition: { x: number; y: number; z: number };
   /** Recommended Babylon.js DirectionalLight intensity. */
   sunIntensity: number;
   /** Recommended HemisphericLight earthshine intensity (brighter relative fill at lunar night). */
@@ -47,8 +49,8 @@ export function advanceLunarPhase(
 }
 
 /**
- * Evaluates sun direction, solar irradiance, lighting intensities, and lunar clock
- * for a given normalized cycle phase in [0, 1).
+ * Evaluates sun direction, stellar sky position, solar irradiance, lighting intensities,
+ * and lunar clock for a given normalized cycle phase in [0, 1).
  */
 export function evaluateLunarCycle(phase: number): LunarCycleSnapshot {
   const normPhase = ((phase % 1) + 1) % 1;
@@ -59,11 +61,17 @@ export function evaluateLunarCycle(phase: number): LunarCycleSnapshot {
   const cosA = Math.cos(angle);
   const sunElevation = sinA;
 
-  // Direction pointing FROM sun TOWARD lunar surface (negative of sun position vector)
+  // Direction pointing FROM sun TOWARD lunar surface (negative of sun sky position during daytime)
   const rawX = -cosA * 0.88;
   const rawY = -Math.max(0.06, sinA) * 0.82; // Keep shadow light slightly elevated during twilight
   const rawZ = 0.44;
   const invLen = 1 / Math.hypot(rawX, rawY, rawZ);
+
+  // True stellar sky vector pointing FROM lunar surface TOWARD the Sun (unclamped so it rises & sets)
+  const skyX = cosA * 0.88;
+  const skyY = sinA * 0.82;
+  const skyZ = -0.44;
+  const skyInvLen = 1 / Math.hypot(skyX, skyY, skyZ);
 
   // Smooth terminator ramp across lunar sunrise/sunset
   const sunlightFactor = smoothstep(-0.08, 0.16, sunElevation);
@@ -94,6 +102,11 @@ export function evaluateLunarCycle(phase: number): LunarCycleSnapshot {
       x: rawX * invLen,
       y: rawY * invLen,
       z: rawZ * invLen,
+    },
+    sunSkyPosition: {
+      x: skyX * skyInvLen,
+      y: skyY * skyInvLen,
+      z: skyZ * skyInvLen,
     },
     sunIntensity,
     earthshineIntensity,

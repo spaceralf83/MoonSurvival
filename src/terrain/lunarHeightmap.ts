@@ -239,13 +239,32 @@ export function sampleLunarSurface(
 
   let height = macroHills + ridges + microUndulation + craterDelta;
 
-  // Smoothly flatten a ~11 m landing zone around (0, 0) so the starting pad & player spawn level
+  // Carve a realistic Starship rocket-exhaust blast crater at (0, 0):
+  // flat scoured floor directly under the Raptor engines (r < 4.5 m), sloped crater wall,
+  // and a raised regolith ejecta berm peaking around r ~ 9.2 m before blending into terrain.
   const originDist = Math.hypot(x, z);
-  if (originDist < 16) {
-    const t = clamp(1 - originDist / 16, 0, 1);
-    const smooth = t * t * (3 - 2 * t);
-    height *= 1 - smooth * 0.94;
+  if (originDist < 18) {
+    const blendT = clamp(1 - originDist / 18, 0, 1);
+    const smooth = blendT * blendT * (3 - 2 * blendT);
+    height *= 1 - smooth * 0.92;
     craterDelta *= 1 - smooth;
+
+    const blastRadius = 8.4;
+    const d = originDist / blastRadius;
+    if (d < 1.9) {
+      let blastDelta = 0;
+      if (d < 1.0) {
+        // Broad flat-bottomed engine scour bowl (floor stays level within r <= 4m)
+        const wall = Math.pow(d, 3.2);
+        blastDelta -= 1.65 * (1 - wall);
+      }
+      // Raised regolith ejecta rim pushed outward by Raptor exhaust
+      const rimSigma = d < 1.08 ? 0.18 : 0.34;
+      const rim = Math.exp(-Math.pow((d - 1.08) / rimSigma, 2));
+      blastDelta += 0.72 * rim;
+
+      height += blastDelta;
+    }
   }
 
   return { height, craterDelta, highlandFactor };

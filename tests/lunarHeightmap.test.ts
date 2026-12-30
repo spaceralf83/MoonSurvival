@@ -13,10 +13,12 @@ describe('lunarHeightmap & chunkMeshBuilder', () => {
     expect(otherSeed).not.toBe(a.height);
   });
 
-  it('flattens the initial landing zone near (0, 0) while preserving craters outside', () => {
+  it('carves a Starship rocket-exhaust blast crater at (0, 0) with a level floor and raised ejecta rim', () => {
     const centerY = sampleLunarHeight(0, 0);
     const padEdgeY = sampleLunarHeight(2.5, -2.5);
+    const rimY = sampleLunarHeight(9.1, 0);
     expect(Math.abs(centerY - padEdgeY)).toBeLessThan(0.35);
+    expect(rimY).toBeGreaterThan(centerY + 1.5);
 
     // Sample a wider grid to confirm varied elevation (craters, rims, highlands)
     let minH = Infinity;

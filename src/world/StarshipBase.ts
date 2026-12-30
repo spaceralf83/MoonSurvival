@@ -1,6 +1,6 @@
 import type { Scene } from '@babylonjs/core/scene';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -249,10 +249,11 @@ export function createStarshipBase(
     addPart(fwdFlap, heatshieldMat, true);
   }
 
-  // 5. 6 Splayed Lunar Landing Legs + Wide Footpads resting directly on natural lunar regolith
+  // 5. 6 Splayed Lunar Landing Legs + Wide Footpads resting directly on the blast crater slope
   const legCount = 6;
   const topR = hullDiameter * 0.48;
   const botR = 7.4;
+  const upVec = Vector3.Up();
   for (let i = 0; i < legCount; i++) {
     const angle = (i / legCount) * Math.PI * 2 + Math.PI / 6;
     const cosA = Math.cos(angle);
@@ -261,19 +262,19 @@ export function createStarshipBase(
     const footWorldZ = sinA * botR;
     const footLocalY = sampleLunarHeight(footWorldX, footWorldZ, seed) - groundY;
 
-    const topY = skirtBottomY + 1.8;
-    const legHeight = Math.hypot(botR - topR, topY - footLocalY);
-    const tiltAngle = Math.atan2(botR - topR, topY - footLocalY);
+    const topPos = new Vector3(cosA * topR, skirtBottomY + 2.2, sinA * topR);
+    const botPos = new Vector3(footWorldX, footLocalY + 0.14, footWorldZ);
+    const delta = topPos.subtract(botPos);
+    const legHeight = delta.length();
+    const legDir = delta.normalize();
 
     const strut = MeshBuilder.CreateCylinder(
       `starshipLegStrut_${i}`,
       { diameterTop: 0.48, diameterBottom: 0.34, height: legHeight, tessellation: 10 },
       scene,
     );
-    const midR = (topR + botR) * 0.5;
-    strut.position.set(cosA * midR, (topY + footLocalY) * 0.5, sinA * midR);
-    strut.rotation.z = -cosA * tiltAngle;
-    strut.rotation.x = sinA * tiltAngle;
+    strut.position.copyFrom(topPos).addInPlace(botPos).scaleInPlace(0.5);
+    strut.rotationQuaternion = Quaternion.FromUnitVectorsToRef(upVec, legDir, new Quaternion());
     addPart(strut, darkMetalMat, true);
 
     const footpad = MeshBuilder.CreateCylinder(
@@ -285,7 +286,7 @@ export function createStarshipBase(
     addPart(footpad, darkMetalMat, true);
   }
 
-  // 6. Raptor Engine Bell Cluster underneath the skirt (3 outer RVac + 3 inner Sea-Level)
+  // 6. Raptor Engine Bell Cluster hovering over the scoured blast crater (3 outer RVac + 3 inner Sea-Level)
   const enginePositions: Array<{ x: number; z: number; diamBot: number; h: number }> = [];
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
@@ -308,7 +309,7 @@ export function createStarshipBase(
     addPart(bell, nozzleMat, false);
   });
 
-  // 7. Lunar HLS Cargo Elevator Bay + Surface Boarding Platform (facing player spawn -X/-Z)
+  // 7. Upper HLS Airlock Hatch mounted flush on the hull (no ground landing-platform remnants)
   const airlockDoor = MeshBuilder.CreateBox(
     'starshipAirlockDoor',
     { width: 2.2, height: 3.1, depth: 0.34 },
@@ -317,35 +318,6 @@ export function createStarshipBase(
   airlockDoor.position.set(-3.25, skirtBottomY + 18.8, -3.25);
   airlockDoor.rotation.y = Math.PI * 0.25;
   addPart(airlockDoor, darkMetalMat, false);
-
-  const elevatorRail = MeshBuilder.CreateBox(
-    'starshipElevatorRail',
-    { width: 0.38, height: 24.5, depth: 0.38 },
-    scene,
-  );
-  elevatorRail.position.set(-3.65, 12.25, -3.65);
-  elevatorRail.rotation.y = Math.PI * 0.25;
-  addPart(elevatorRail, darkMetalMat, true);
-
-  const rampLocalY = sampleLunarHeight(-4.95, -4.95, seed) - groundY;
-  const boardingRamp = MeshBuilder.CreateBox(
-    'starshipBoardingPlatform',
-    { width: 2.6, height: 0.18, depth: 2.8 },
-    scene,
-  );
-  boardingRamp.position.set(-4.95, rampLocalY + 0.1, -4.95);
-  boardingRamp.rotation.y = Math.PI * 0.25;
-  addPart(boardingRamp, darkMetalMat, false);
-
-  // Subtle glowing charging-bay strip on the boarding platform indicating Starship acts as initial charger
-  const chargeStrip = MeshBuilder.CreateBox(
-    'starshipChargeStrip',
-    { width: 2.2, height: 0.05, depth: 0.18 },
-    scene,
-  );
-  chargeStrip.position.set(-5.65, rampLocalY + 0.21, -5.65);
-  chargeStrip.rotation.y = Math.PI * 0.25;
-  addPart(chargeStrip, cyanGlowMat, false);
 
   // 8. External Power Distribution Terminal (Starship -> Base Power Cable Junction)
   const termGroundLocalY =

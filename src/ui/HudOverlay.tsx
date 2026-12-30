@@ -1,5 +1,6 @@
 import { useStore } from '../state/useStore';
 import { QUALITY_PRESETS } from '../config/qualityPresets';
+import { TeslaRoverMap } from './TeslaRoverMap';
 
 interface HudOverlayProps {
   onDropCrate: () => void;
@@ -27,75 +28,48 @@ function formatMissionDuration(totalSec: number): string {
 }
 
 /**
- * SpaceX Crew Dragon inspired 240° circular vector telemetry gauge.
+ * Compact SpaceX / Tesla horizontal telemetry bar for Optimus Battery & Chassis.
  */
-function DragonArcGauge({
+function CompactTelemetryBar({
   label,
   value,
-  unit = '%',
-  accentColor,
+  fillClass,
   warnBelow = 25,
-  size = 66,
+  rightText,
+  rightTextClass,
 }: {
   label: string;
   value: number;
-  unit?: string;
-  accentColor: string;
+  fillClass: string;
   warnBelow?: number;
-  size?: number;
+  rightText?: string;
+  rightTextClass?: string;
 }) {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
   const low = pct <= warnBelow;
-  const strokeColor = low ? '#ef4444' : accentColor;
-
-  const r = 26;
-  const cx = 34;
-  const cy = 34;
-  const circumference = 2 * Math.PI * r;
-  const arcFraction = 240 / 360;
-  const arcLength = circumference * arcFraction;
-  const filledLength = arcLength * (pct / 100);
-
   return (
-    <div class="flex flex-col items-center">
-      <div class="relative flex items-center justify-center" style={{ width: size, height: size }}>
-        <svg viewBox="0 0 68 68" class="h-full w-full -rotate-[210deg]">
-          <circle
-            cx={cx}
-            cy={cy}
-            r={r}
-            fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            stroke-width="3.5"
-            stroke-dasharray={`${arcLength} ${circumference}`}
-            stroke-linecap="round"
-          />
-          <circle
-            cx={cx}
-            cy={cy}
-            r={r}
-            fill="none"
-            stroke={strokeColor}
-            stroke-width="3.5"
-            stroke-dasharray={`${filledLength} ${circumference}`}
-            stroke-linecap="round"
-            style={{ transition: 'stroke-dasharray 180ms ease-out, stroke 180ms ease-out' }}
-          />
-        </svg>
-        <div class="absolute inset-0 flex flex-col items-center justify-center pt-1">
-          <span
-            class={`spx-num text-[15px] font-semibold leading-none ${
-              low ? 'text-red-400' : 'text-white'
-            }`}
-          >
-            {pct}
-          </span>
-          <span class="mt-0.5 text-[8px] font-medium uppercase tracking-widest text-zinc-500">
-            {unit}
-          </span>
-        </div>
+    <div class="flex items-center gap-2 text-[10px] spx-num">
+      <span
+        class={`w-11 text-[9px] font-semibold uppercase tracking-[0.12em] ${
+          low ? 'text-red-400' : 'text-zinc-400'
+        }`}
+      >
+        {label}
+      </span>
+      <div class="h-1 w-16 overflow-hidden rounded-full bg-white/12">
+        <div
+          class={`h-full transition-all duration-150 ${low ? 'bg-red-500' : fillClass}`}
+          style={{ width: `${pct}%` }}
+        />
       </div>
-      <span class="spx-label -mt-1.5 text-[9px]">{label}</span>
+      <span class={`w-7 text-right font-medium ${low ? 'text-red-400' : 'text-white'}`}>
+        {pct}%
+      </span>
+      {rightText && (
+        <span class={`w-12 text-right text-[9px] ${rightTextClass ?? 'text-zinc-400'}`}>
+          {rightText}
+        </span>
+      )}
     </div>
   );
 }
@@ -399,45 +373,28 @@ export function HudOverlay({
             </div>
           </div>
 
-          {/* Crew Dragon Dual Arc Gauges + Thermal Telemetry */}
-          <div class="spx-panel rounded-lg px-3 py-2.5">
-            <div class="flex items-center justify-between border-b border-white/8 pb-1.5">
-              <div class="flex items-center gap-2">
-                <TeslaBatteryGlyph percent={suit.power} charging={chargingNow} />
-                <span class="spx-label">OPTIMUS TELEMETRY</span>
-              </div>
-              <span class={`spx-num text-[10px] ${powerRateColor}`}>{powerRateText}</span>
-            </div>
+          {/* Compact Optimus Battery & Chassis Telemetry */}
+          <div class="spx-panel rounded-lg px-2.5 py-1.5 space-y-1">
+            <CompactTelemetryBar
+              label="ENERGIE"
+              value={suit.power}
+              fillClass={chargingNow ? 'bg-emerald-400' : 'bg-white'}
+              warnBelow={25}
+              rightText={powerRateText}
+              rightTextClass={powerRateColor}
+            />
+            <CompactTelemetryBar
+              label="CHASSIS"
+              value={suit.health}
+              fillClass="bg-blue-400"
+              warnBelow={30}
+              rightText={`${suit.suitTempC.toFixed(0)}°C`}
+              rightTextClass={
+                suit.suitTempC < -10 || suit.suitTempC > 55 ? 'text-red-400' : 'text-zinc-400'
+              }
+            />
 
-            <div class="mt-2 flex items-center justify-around gap-3">
-              <DragonArcGauge
-                label="BATTERY"
-                value={suit.power}
-                accentColor={chargingNow ? '#22c55e' : '#ffffff'}
-                warnBelow={25}
-              />
-              <div class="h-12 w-px bg-white/8" />
-              <DragonArcGauge
-                label="CHASSIS"
-                value={suit.health}
-                accentColor="#3b82f6"
-                warnBelow={30}
-              />
-            </div>
-
-            <div class="mt-2 flex items-center justify-between gap-3 border-t border-white/8 pt-1.5 text-[10px] spx-num">
-              <span class="text-zinc-400">
-                CORE{' '}
-                <strong
-                  class={
-                    suit.suitTempC < -10 || suit.suitTempC > 55
-                      ? 'text-red-400 font-semibold'
-                      : 'text-white font-medium'
-                  }
-                >
-                  {suit.suitTempC.toFixed(0)}°C
-                </strong>
-              </span>
+            <div class="flex items-center justify-between gap-2 border-t border-white/8 pt-1 text-[9px] spx-num">
               <span class="text-zinc-400" title="Oberflächentemperatur">
                 EXT{' '}
                 <strong
@@ -451,32 +408,20 @@ export function HudOverlay({
                   {suit.ambientTempC.toFixed(0)}°C
                 </strong>
               </span>
+              {suit.inSupplyZone ? (
+                <span class="font-medium text-emerald-400">
+                  ⚡ {base.playerInBaseSupply ? 'BASIS' : 'STARSHIP'}
+                </span>
+              ) : inRover ? (
+                <span class="font-medium text-emerald-400">⚡ ROVER BUS</span>
+              ) : inColdCrater ? (
+                <span class="font-medium text-sky-300">❄ KALTKRATER</span>
+              ) : suit.power < 8 ? (
+                <span class="font-semibold text-red-400">⚠ LOW BAT</span>
+              ) : (
+                <span class="text-zinc-500">OPTIMUS</span>
+              )}
             </div>
-
-            {suit.power < 8 && !suit.inSupplyZone && (
-              <div class="mt-1.5 rounded border border-red-500/40 bg-red-500/15 px-2 py-1 text-[10px] font-medium text-red-300">
-                ⚠ LOW BATTERY — Zum Starship oder Ladepad zurückkehren
-              </div>
-            )}
-
-            {suit.inSupplyZone && (
-              <div class="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-emerald-400">
-                <span>⚡</span>
-                <span>{base.playerInBaseSupply ? 'BASIS-LADESTATION' : 'STARSHIP SUPERCHARGER'}</span>
-              </div>
-            )}
-            {inRover && !suit.inSupplyZone && (
-              <div class="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-emerald-400">
-                <span>⚡</span>
-                <span>ROVER POWER BUS AKTIV</span>
-              </div>
-            )}
-            {inColdCrater && (
-              <div class="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-sky-300">
-                <span>❄</span>
-                <span>KALTKRATER · WASSEREIS-ZONE</span>
-              </div>
-            )}
           </div>
 
           {/* Starlink / Powerwall-style Base Microgrid Telemetry */}
@@ -687,18 +632,24 @@ export function HudOverlay({
 
       {/* Transient Crew Dragon / Tesla Toast Notification */}
       {notice && (
-        <div class="fixed bottom-40 left-1/2 -translate-x-1/2 z-25 pointer-events-none">
+        <div
+          class={`fixed left-1/2 -translate-x-1/2 z-25 pointer-events-none ${
+            inRover ? 'bottom-60' : 'bottom-40'
+          }`}
+        >
           <div class="spx-panel-solid rounded-lg border-white/25 px-4 py-2 text-xs font-medium tracking-wide text-white">
             {notice}
           </div>
         </div>
       )}
 
-      {/* Bottom Dock: Tesla Car Dashboard (Rover) OR Crew Dragon EVA RCS Bar */}
+      {/* Bottom Dock: Tesla Car Dashboard + Explored Map (Rover) OR Crew Dragon EVA RCS Bar */}
       {!buildMode && !cableMode && (
         <div class="flex flex-col items-center gap-2">
           {inRover ? (
-            <div class="spx-panel-solid pointer-events-auto flex flex-wrap items-center justify-center gap-4 rounded-xl px-5 py-2.5">
+            <div class="flex flex-col items-center gap-2">
+              {!modalOpen && !suit.incapacitated && <TeslaRoverMap />}
+              <div class="spx-panel-solid pointer-events-auto flex flex-wrap items-center justify-center gap-4 rounded-xl px-5 py-2.5">
               {/* Tesla PRND Drive Strip */}
               <div class="flex items-center gap-1.5 text-[11px] font-semibold tracking-widest">
                 {(['P', 'R', 'N', 'D'] as const).map((g) => (
@@ -768,6 +719,7 @@ export function HudOverlay({
               >
                 Aussteigen [V]
               </button>
+              </div>
             </div>
           ) : (
             <div class="spx-panel flex items-center gap-3 rounded-lg px-3.5 py-1.5">

@@ -21,11 +21,22 @@ import {
   type LunarCycleSnapshot,
 } from '../world/lunarCycle';
 import { DEFAULT_ROVER_SPAWN, type RoverTelemetry } from '../vehicle/LunarRoverController';
+import {
+  createEmptyExplorationSnapshot,
+  type ExplorationMapSnapshot,
+} from '../world/explorationMap';
 
 export interface StorageStatus {
   persisted: boolean | null;
   usageMb: number | null;
   quotaMb: number | null;
+}
+
+export interface MapModulePin {
+  x: number;
+  z: number;
+  powered: boolean;
+  kind: ModuleKind;
 }
 
 export interface TelemetrySnapshot {
@@ -58,6 +69,8 @@ export interface TelemetrySnapshot {
   nearRover: boolean;
   playTimeSec?: number;
   resourceSeed?: number;
+  exploration?: ExplorationMapSnapshot;
+  mapModules?: MapModulePin[];
 }
 
 export interface GameHudState {
@@ -99,6 +112,8 @@ export interface GameHudState {
   nearRover: boolean;
   playTimeSec: number;
   resourceSeed: number;
+  exploration: ExplorationMapSnapshot;
+  mapModules: MapModulePin[];
   inventoryOpen: boolean;
   lastSavedAt: number | null;
   notice: string | null;
@@ -264,6 +279,8 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     nearRover: false,
     playTimeSec: 0,
     resourceSeed: 0,
+    exploration: createEmptyExplorationSnapshot(),
+    mapModules: [],
     inventoryOpen: false,
     lastSavedAt: null,
     notice: null,
@@ -321,6 +338,8 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         nearRover: snapshot.nearRover,
         playTimeSec: snapshot.playTimeSec ?? prev.playTimeSec,
         resourceSeed: snapshot.resourceSeed ?? prev.resourceSeed,
+        exploration: snapshot.exploration ?? prev.exploration,
+        mapModules: snapshot.mapModules ?? prev.mapModules,
       })),
     setInventoryOpen: (inventoryOpen) =>
       set((state) => ({

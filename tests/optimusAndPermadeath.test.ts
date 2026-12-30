@@ -15,6 +15,7 @@ import {
 } from '../src/persistence/saveManager';
 import { createInitialSuitVitals, stepSuitSimulation } from '../src/survival/suitSimulation';
 import { createDefaultInventory } from '../src/survival/inventory';
+import { ExplorationMapTracker } from '../src/world/explorationMap';
 
 describe('Optimus Articulated Arm Kinematics', () => {
   it('rests both arms in a relaxed downward posture at idle instead of rigidly stretched forward', () => {
@@ -200,5 +201,47 @@ describe('Permadeath & Fresh Resource Distribution', () => {
     }
     expect(vitals.health).toBe(0);
     expect(vitals.incapacitated).toBe(true);
+  });
+});
+
+describe('Tesla Rover Exploration Map Tracker', () => {
+  it('reveals new terrain cells as the rover moves, resets cleanly on permadeath, and persists exploredCells', () => {
+    const tracker = new ExplorationMapTracker(DEFAULT_WORLD_SEED);
+    const initialCount = tracker.getSnapshot().exploredCount;
+    expect(initialCount).toBeGreaterThan(0);
+
+    // Driving 80m away reveals new cells
+    const revealed = tracker.revealAround(80, -40, 40);
+    expect(revealed).toBe(true);
+    const afterDriveCount = tracker.getSnapshot().exploredCount;
+    expect(afterDriveCount).toBeGreaterThan(initialCount);
+
+    // Persist & restore via MoonSaveData
+    const keys = tracker.getCellKeys();
+    const save: MoonSaveData = {
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      slotId: AUTOSAVE_SLOT_ID,
+      saveName: 'Rover-Nav-Test',
+      worldSeed: DEFAULT_WORLD_SEED,
+      savedAt: 1767000000000,
+      playTimeSec: 90,
+      player: { x: 80, y: 2, z: -40, yaw: 0, pitch: 0, jetpackFuel: 100, lampOn: true },
+      suit: { oxygen: 100, power: 90, suitTempC: 24, health: 100 },
+      inventory: createDefaultInventory(),
+      depletedNodeIds: [],
+      placedModules: [],
+      powerCables: [],
+      baseStoredEnergy: 0,
+      lunarCyclePhase: 0.2,
+      rover: { x: 80, y: 1, z: -40, yaw: 0, battery: 85, headlightsOn: true },
+      exploredCells: keys,
+    };
+
+    const restored = decodeMoonSave(encodeMoonSave(save));
+    expect(restored.exploredCells?.length).toBe(keys.length);
+
+    // Permadeath reset clears explored cells back to Starship landing zone
+    tracker.reset();
+    expect(tracker.getSnapshot().exploredCount).toBe(initialCount);
   });
 });

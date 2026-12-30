@@ -49,6 +49,8 @@ export interface MoonSaveData {
   lunarCyclePhase: number;
   /** Lunar Rover position, battery, and headlight state persisted in Schema v3+. */
   rover: SavedRoverState;
+  /** Explored lunar map cell keys ("gx,gz") for the Tesla Rover navigation map. */
+  exploredCells?: string[];
 }
 
 interface MoonSurvivalDbSchema extends DBSchema {
@@ -153,6 +155,18 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       ? { resourceSeed: Math.floor(obj.resourceSeed) }
       : {};
 
+  const exploredCellsField = Array.isArray(obj.exploredCells)
+    ? {
+        exploredCells: Array.from(
+          new Set(
+            obj.exploredCells.filter(
+              (k): k is string => typeof k === 'string' && k.length > 0 && k.length <= 24,
+            ),
+          ),
+        ),
+      }
+    : {};
+
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     slotId: typeof obj.slotId === 'string' && obj.slotId ? obj.slotId : AUTOSAVE_SLOT_ID,
@@ -195,6 +209,7 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       battery: clampNum(rawRover.battery, 100, 0, 100),
       headlightsOn: typeof rawRover.headlightsOn === 'boolean' ? rawRover.headlightsOn : true,
     },
+    ...exploredCellsField,
   };
 }
 

@@ -85,6 +85,10 @@ import {
 } from '../vehicle/LunarRoverController';
 import { LunarAudioEngine } from '../audio/LunarAudioEngine';
 import { createStarshipBase } from '../world/StarshipBase';
+import {
+  ExplorationMapTracker,
+  type ExplorationMapSnapshot,
+} from '../world/explorationMap';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -253,6 +257,8 @@ export interface MoonSceneStats {
   nearRover: boolean;
   playTimeSec: number;
   resourceSeed: number;
+  exploration: ExplorationMapSnapshot;
+  mapModules: Array<{ x: number; z: number; powered: boolean; kind: ModuleKind }>;
 }
 
 export interface MoonSceneCallbacks {
@@ -409,6 +415,7 @@ export async function createMoonScene(
   building.setStarshipAnchor(starship.terminalPosition, starship.groundY);
   const rover = new LunarRoverController(scene, shadowGen, worldSeed);
   const audio = new LunarAudioEngine();
+  const exploration = new ExplorationMapTracker(worldSeed, initialSave?.exploredCells ?? []);
 
   // 7. Robot Survival, Inventory, Build/Cable Mode, Tech Tiers, Lunar Cycle & Base Network state
   let suit: SuitVitals = createInitialSuitVitals();
@@ -518,6 +525,8 @@ export async function createMoonScene(
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds(save.depletedNodeIds, p.x, p.z, resourceSeed);
+    exploration.restoreCellKeys(save.exploredCells ?? []);
+    exploration.revealAround(p.x, p.z, 26);
     building.restoreModules(save.placedModules ?? []);
     building.restoreCables(save.powerCables ?? []);
     baseSim = stepBaseSimulation({
@@ -918,6 +927,8 @@ export async function createMoonScene(
     const p = player.getPosition();
     terrain.update(p.x, p.z, true);
     resources.regenerateWithSeed(resourceSeed, p.x, p.z);
+    exploration.reset();
+    exploration.revealAround(p.x, p.z, 26);
     applyCycleLighting(p.x, p.y, p.z);
     callbacks.onNotice?.(
       reason === 'permadeath'
@@ -961,6 +972,7 @@ export async function createMoonScene(
       baseStoredEnergy: Math.round(baseStoredEnergy * 100) / 100,
       lunarCyclePhase: Math.round(lunarCyclePhase * 10000) / 10000,
       rover: rover.getSaveState(),
+      exploredCells: exploration.getCellKeys(),
     };
   };
 
@@ -1055,6 +1067,7 @@ export async function createMoonScene(
     const anchorPos = inRover ? rover.getPosition() : player.getPosition();
     terrain.update(anchorPos.x, anchorPos.z);
     resources.updateStreaming(anchorPos.x, anchorPos.z);
+    exploration.revealAround(anchorPos.x, anchorPos.z, inRover ? 40 : 26);
 
     // Build / Power Cable Mode vs Mechanical Rotary Core Drill Mode
     if (inRover) {
@@ -1329,6 +1342,13 @@ export async function createMoonScene(
         nearRover: !inRover && rover.isNearPosition(pPos.x, pPos.z),
         playTimeSec: Math.round(playTimeSec),
         resourceSeed,
+        exploration: exploration.getSnapshot(),
+        mapModules: building.getRecords().map((rec) => ({
+          x: Math.round(rec.x * 10) / 10,
+          z: Math.round(rec.z * 10) / 10,
+          powered: baseSim.poweredModuleIds.includes(rec.id),
+          kind: rec.kind,
+        })),
       };
     },
     dispose: () => {

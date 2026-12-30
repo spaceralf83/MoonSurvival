@@ -531,37 +531,38 @@ export class BaseBuildingManager {
     } else if (kind === 'battery_bank') {
       const skid = MeshBuilder.CreateBox(
         `${namePrefix}_skid`,
-        { width: 2.2, height: 0.25, depth: 1.6 },
+        { width: 2.24, height: 0.24, depth: 1.62 },
         this.scene,
       );
-      skid.position.y = 0.125;
+      skid.position.y = 0.12;
       attach(skid, this.hullDarkMat);
 
-      // Megapack-style armored enclosure with flat side panels for live charge & load displays
+      // Megapack-style armored enclosure (all dimensions offset from ribs/bezel to prevent Z-fighting)
       const cabinet = MeshBuilder.CreateBox(
         `${namePrefix}_cabinet`,
-        { width: 2.02, height: 1.38, depth: 1.38 },
+        { width: 1.92, height: 1.4, depth: 1.36 },
         this.scene,
       );
-      cabinet.position.y = 0.94;
+      cabinet.position.y = 0.93;
       attach(cabinet, this.hullWhiteMat);
 
-      for (const ox of [-0.94, 0.94]) {
+      // Corner structural ribs protruding cleanly beyond cabinet on X, Y, and Z (no coplanar faces)
+      for (const ox of [-0.96, 0.96]) {
         const rib = MeshBuilder.CreateBox(
           `${namePrefix}_rib_${ox}`,
-          { width: 0.14, height: 1.42, depth: 1.44 },
+          { width: 0.18, height: 1.45, depth: 1.46 },
           this.scene,
         );
-        rib.position.set(ox, 0.94, 0);
+        rib.position.set(ox, 0.945, 0);
         attach(rib, this.copperAccentMat);
       }
 
       const topCap = MeshBuilder.CreateBox(
         `${namePrefix}_topCap`,
-        { width: 1.9, height: 0.14, depth: 1.26 },
+        { width: 1.84, height: 0.14, depth: 1.24 },
         this.scene,
       );
-      topCap.position.y = 1.66;
+      topCap.position.y = 1.68;
       attach(topCap, this.hullDarkMat);
 
       if (!isGhost) {
@@ -569,13 +570,19 @@ export class BaseBuildingManager {
           `${namePrefix}_batDispTex`,
           { width: 512, height: 256 },
           this.scene,
-          true,
+          false,
         );
+        tex.wrapU = 0; // CLAMP_ADDRESSMODE
+        tex.wrapV = 0; // CLAMP_ADDRESSMODE
+        tex.anisotropicFilteringLevel = 4;
+
         const dispMat = new StandardMaterial(`${namePrefix}_batDispMat`, this.scene);
         dispMat.emissiveTexture = tex;
         dispMat.diffuseColor = Color3.Black();
         dispMat.specularColor = Color3.Black();
         dispMat.disableLighting = true;
+        dispMat.backFaceCulling = true;
+        dispMat.zOffset = -2;
         renderBatterySideDisplay(tex, undefined);
 
         batteryDisplay = {
@@ -584,17 +591,26 @@ export class BaseBuildingManager {
           lastKey: '',
         };
 
-        // Mount readable telemetry display screens on BOTH long sides (+Z and -Z) of the battery
+        // Mount readable telemetry display screens inside raised bezels on BOTH long sides (+Z and -Z)
         for (const side of [1, -1]) {
-          const panel = MeshBuilder.CreatePlane(
-            `${namePrefix}_disp_${side}`,
-            { width: 1.68, height: 0.86 },
+          const bezel = MeshBuilder.CreateBox(
+            `${namePrefix}_bezel_${side}`,
+            { width: 1.64, height: 0.9, depth: 0.08 },
             this.scene,
           );
-          panel.position.set(0, 0.96, side * 0.705);
+          bezel.position.set(0, 0.96, side * 0.7);
+          attach(bezel, this.hullDarkMat);
+
+          const panel = MeshBuilder.CreatePlane(
+            `${namePrefix}_disp_${side}`,
+            { width: 1.54, height: 0.8 },
+            this.scene,
+          );
+          panel.position.set(0, 0.96, side * 0.752);
           // Babylon Plane front face points toward -Z by default; flip +Z panel so text reads left-to-right
           panel.rotation.y = side > 0 ? Math.PI : 0;
           attach(panel, dispMat);
+          panel.receiveShadows = false;
         }
       }
     } else if (kind === 'power_pylon') {

@@ -133,6 +133,7 @@ export function HudOverlay({
   const cableStartNodeId = useStore((s) => s.cableStartNodeId);
   const cableStartNodeName = useStore((s) => s.cableStartNodeName);
   const targetedPowerNode = useStore((s) => s.targetedPowerNode);
+  const targetedCable = useStore((s) => s.targetedCable);
   const cableValidation = useStore((s) => s.cableValidation);
   const lunarCycle = useStore((s) => s.lunarCycle);
   const rover = useStore((s) => s.rover);
@@ -297,6 +298,22 @@ export function HudOverlay({
                     {cableValidation?.reason ?? 'Nicht verbindbar'}
                   </span>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Direct Targeted Power Cable Telemetry */}
+          {(cableMode || buildMode) && targetedCable && !targetedPowerNode && (
+            <div class="spx-panel mt-3 rounded-lg border-red-500/40 px-3.5 py-2 text-center">
+              <div class="flex items-center justify-center gap-2 text-xs font-medium text-white">
+                <span class="text-red-400">⚡</span>
+                <span>
+                  {targetedCable.fromName} ↔ {targetedCable.toName}
+                </span>
+                <span class="spx-num text-[10px] text-zinc-400">{targetedCable.distance}m</span>
+              </div>
+              <div class="mt-1 text-[10px] uppercase tracking-wider text-red-300">
+                [X] Stromkabel entfernen (1 Erz erstattet)
               </div>
             </div>
           )}

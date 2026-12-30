@@ -476,12 +476,114 @@ export function stepBaseSimulation(params: {
     }
 
     const netKw = powerGenKw - powerDemandKw;
-    if (batteryCapacity > 0) {
-      batteryStored = Math.max(0, Math.min(batteryCapacity, batteryStored + netKw * dt));
+    const perBatteryNetKw = new Map<string, number>();
+    const perBatteryStored = new Map<string, number>();
+    const perBatteryDemandKw = new Map<string, number>();
+    const perBatteryLoadPct = new Map<string, number>();
+
+    for (const bNode of compBatteryNodes) {
+      const prevVal = nodePrevEnergy.get(bNode.id) ?? 0;
+      perBatteryStored.set(bNode.id, prevVal);
+      perBatteryNetKw.set(bNode.id, 0);
+      perBatteryDemandKw.set(bNode.id, 0);
+      perBatteryLoadPct.set(bNode.id, 0);
+    }
+
+    if (compBatteryNodes.length > 0) {
+      if (netKw > 0.0001) {
+        // Distribute net charging power across non-full batteries proportionally by capacity (with overflow)
+        let remainingKw = netKw;
+        const active = new Set(compBatteryNodes.map((b) => b.id));
+        for (let iter = 0; iter < compBatteryNodes.length && remainingKw > 0.0001; iter++) {
+          let activeCap = 0;
+          for (const bNode of compBatteryNodes) {
+            if (!active.has(bNode.id)) continue;
+            const cur = perBatteryStored.get(bNode.id) ?? 0;
+            if (cur >= bNode.capacity - 1e-6) {
+              active.delete(bNode.id);
+              continue;
+            }
+            activeCap += bNode.capacity;
+          }
+          if (activeCap <= 0) break;
+
+          let overflowKw = 0;
+          for (const bNode of compBatteryNodes) {
+            if (!active.has(bNode.id)) continue;
+            const shareKw = remainingKw * (bNode.capacity / activeCap);
+            const cur = perBatteryStored.get(bNode.id) ?? 0;
+            const headroom = bNode.capacity - cur;
+            const maxAcceptKw = dt > 0 ? headroom / dt : shareKw;
+            if (dt > 0 && shareKw > maxAcceptKw) {
+              perBatteryStored.set(bNode.id, bNode.capacity);
+              perBatteryNetKw.set(bNode.id, (perBatteryNetKw.get(bNode.id) ?? 0) + maxAcceptKw);
+              overflowKw += shareKw - maxAcceptKw;
+              active.delete(bNode.id);
+            } else {
+              perBatteryStored.set(bNode.id, Math.min(bNode.capacity, cur + shareKw * dt));
+              perBatteryNetKw.set(bNode.id, (perBatteryNetKw.get(bNode.id) ?? 0) + shareKw);
+            }
+          }
+          remainingKw = overflowKw;
+        }
+      } else if (netKw < -0.0001) {
+        // Distribute net discharging power across non-empty batteries proportionally by capacity (with overflow)
+        let remainingDrawKw = -netKw;
+        const active = new Set(compBatteryNodes.map((b) => b.id));
+        for (let iter = 0; iter < compBatteryNodes.length && remainingDrawKw > 0.0001; iter++) {
+          let activeCap = 0;
+          for (const bNode of compBatteryNodes) {
+            if (!active.has(bNode.id)) continue;
+            const cur = perBatteryStored.get(bNode.id) ?? 0;
+            if (cur <= 1e-6) {
+              active.delete(bNode.id);
+              continue;
+            }
+            activeCap += bNode.capacity;
+          }
+          if (activeCap <= 0) break;
+
+          let overflowDrawKw = 0;
+          for (const bNode of compBatteryNodes) {
+            if (!active.has(bNode.id)) continue;
+            const shareDrawKw = remainingDrawKw * (bNode.capacity / activeCap);
+            const cur = perBatteryStored.get(bNode.id) ?? 0;
+            const maxSupplyKw = dt > 0 ? cur / dt : shareDrawKw;
+            if (dt > 0 && shareDrawKw > maxSupplyKw) {
+              perBatteryStored.set(bNode.id, 0);
+              perBatteryNetKw.set(bNode.id, (perBatteryNetKw.get(bNode.id) ?? 0) - maxSupplyKw);
+              overflowDrawKw += shareDrawKw - maxSupplyKw;
+              active.delete(bNode.id);
+            } else {
+              perBatteryStored.set(bNode.id, Math.max(0, cur - shareDrawKw * dt));
+              perBatteryNetKw.set(bNode.id, (perBatteryNetKw.get(bNode.id) ?? 0) - shareDrawKw);
+            }
+          }
+          remainingDrawKw = overflowDrawKw;
+        }
+      }
+
+      // Compute per-battery demand share & load utilization (%)
+      for (const bNode of compBatteryNodes) {
+        const nodeRatedKw =
+          bNode.id === STARSHIP_NODE_ID ? STARSHIP_RATED_LOAD_KW : BATTERY_RATED_LOAD_KW;
+        const loadShare = ratedLoadKw > 0 ? nodeRatedKw / ratedLoadKw : 0;
+        const nodeDemandKw = powerDemandKw * loadShare;
+        perBatteryDemandKw.set(bNode.id, nodeDemandKw);
+        perBatteryLoadPct.set(
+          bNode.id,
+          nodeRatedKw > 0 ? Math.min(100, Math.round((nodeDemandKw / nodeRatedKw) * 100)) : 0,
+        );
+      }
+
+      batteryStored = 0;
+      for (const bNode of compBatteryNodes) {
+        batteryStored += perBatteryStored.get(bNode.id) ?? 0;
+      }
     }
 
     // Direct solar: loses power immediately at night (sunlightFactor = 0 -> powerGenKw = 0 < demand).
-    // With battery (or Starship): remains powered as long as the battery still has charge!
+    // With battery (or Starship): remains powered as long as any battery in the grid still has charge!
     const hasEnergySource = powerGenKw > 0.05 || batteryStored > 0.05;
     const powered =
       powerDemandKw <= 0
@@ -495,12 +597,12 @@ export function stepBaseSimulation(params: {
 
     const batteryPercent =
       batteryCapacity > 0 ? Math.round((batteryStored / batteryCapacity) * 100) : 0;
-    const compLoadPercent =
-      ratedLoadKw > 0 ? Math.min(100, Math.round((powerDemandKw / ratedLoadKw) * 100)) : 0;
 
     for (const bNode of compBatteryNodes) {
-      const share = batteryCapacity > 0 ? bNode.capacity / batteryCapacity : 0;
-      const nodeStored = batteryStored * share;
+      const nodeStored = perBatteryStored.get(bNode.id) ?? 0;
+      const nodeNetKw = perBatteryNetKw.get(bNode.id) ?? 0;
+      const nodeDemandKw = perBatteryDemandKw.get(bNode.id) ?? 0;
+      const nodeLoadPct = perBatteryLoadPct.get(bNode.id) ?? 0;
       const roundedStored = Math.round(nodeStored * 100) / 100;
       nextBatteryLevels[bNode.id] = roundedStored;
       batteryStatuses[bNode.id] = {
@@ -508,10 +610,13 @@ export function stepBaseSimulation(params: {
         stored: Math.round(nodeStored * 10) / 10,
         capacity: bNode.capacity,
         chargePercent: bNode.capacity > 0 ? Math.round((nodeStored / bNode.capacity) * 100) : 0,
-        loadPercent: compLoadPercent,
-        netKw: Math.round(netKw * 10) / 10,
-        demandKw: Math.round(powerDemandKw * 10) / 10,
-        genKw: Math.round(powerGenKw * 10) / 10,
+        loadPercent: nodeLoadPct,
+        netKw: Math.round(nodeNetKw * 10) / 10,
+        demandKw: Math.round(nodeDemandKw * 10) / 10,
+        genKw:
+          bNode.id === STARSHIP_NODE_ID
+            ? Math.round(starshipSolarGenKw * 10) / 10
+            : Math.round((powerGenKw * (bNode.capacity / Math.max(1, batteryCapacity))) * 10) / 10,
         powered,
       };
     }

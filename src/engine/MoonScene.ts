@@ -74,6 +74,7 @@ import {
 import {
   PRINTER_BUILD_RADIUS,
   type PlacementCandidate,
+  type TargetedPowerCable,
   type TargetedPowerNode,
 } from '../building/snapping';
 import { BaseBuildingManager } from '../building/BaseBuildingManager';
@@ -312,6 +313,7 @@ export interface MoonSceneStats {
   cableStartNodeId: string | null;
   cableStartNodeName: string | null;
   targetedPowerNode: TargetedPowerNode | null;
+  targetedCable: TargetedPowerCable | null;
   cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
@@ -542,6 +544,7 @@ export async function createMoonScene(
   let cableStartNodeId: string | null = null;
   let cableStartNodeName: string | null = null;
   let targetedPowerNode: TargetedPowerNode | null = null;
+  let targetedCable: TargetedPowerCable | null = null;
   let cableValidation: CableValidationResult | null = null;
 
   let baseSim: BaseSimulationState = createEmptyBaseSimState(STARSHIP_INITIAL_CHARGE);
@@ -961,8 +964,26 @@ export async function createMoonScene(
     return true;
   };
 
+  const removeTargetedCable = (): boolean => {
+    if (!targetedCable) return false;
+    const removed = building.removeCableById(targetedCable.id);
+    if (!removed) return false;
+    const label = `${targetedCable.fromName} ↔ ${targetedCable.toName}`;
+    targetedCable = null;
+    building.setTargetedCableId(null);
+    inventory = refundModuleCost(inventory, 'power_cable');
+    refreshBaseSimulationNow(0);
+    syncBaseConduits(true);
+    audio.playBuildChime(true);
+    callbacks.onNotice?.(`Stromkabel entfernt: ${label} (1 Erz erstattet).`);
+    return true;
+  };
+
   const dismantleTargetedModule = (): boolean => {
-    if (!buildMode || cableMode || !targetedModule || inRover) return false;
+    if (!buildMode || cableMode || inRover) return false;
+    if (!targetedModule) {
+      return removeTargetedCable();
+    }
     const attachedCables = building
       .getCables()
       .filter((c) => c.fromId === targetedModule!.id || c.toId === targetedModule!.id).length;
@@ -1072,6 +1093,9 @@ export async function createMoonScene(
       clearCableSelection();
       callbacks.onNotice?.('Kabelziehung abgebrochen.');
       return true;
+    }
+    if (targetedCable) {
+      return removeTargetedCable();
     }
     if (!targetedPowerNode) return false;
     const count = building.removeCablesForNode(targetedPowerNode.id);
@@ -1359,9 +1383,11 @@ export async function createMoonScene(
     if (inRover) {
       building.hideGhost();
       building.hideCablePreview();
+      building.setTargetedCableId(null);
       buildPreview = null;
       targetedModule = null;
       targetedPowerNode = null;
+      targetedCable = null;
       cableValidation = null;
       targetNode = null;
       isMiningNow = false;
@@ -1379,6 +1405,11 @@ export async function createMoonScene(
         resources.updateMining(false, null, drillOrigin, dtSec);
 
         targetedPowerNode = building.findTargetedPowerNode(player.camera.position, rayForward);
+        targetedCable =
+          !cableStartNodeId && !targetedPowerNode
+            ? building.findTargetedCable(player.camera.position, rayForward)
+            : null;
+        building.setTargetedCableId(targetedCable?.id ?? null);
 
         if (cableStartNodeId) {
           if (targetedPowerNode && targetedPowerNode.id !== cableStartNodeId) {
@@ -1451,6 +1482,10 @@ export async function createMoonScene(
               powered: baseSim.poweredModuleIds.includes(aimedMod.id),
             }
           : null;
+        targetedCable = !targetedModule
+          ? building.findTargetedCable(player.camera.position, rayForward)
+          : null;
+        building.setTargetedCableId(targetedCable?.id ?? null);
 
         if (frameInput.primaryClickJustPressed) {
           placeCurrentGhost();
@@ -1461,9 +1496,11 @@ export async function createMoonScene(
       } else {
         building.hideGhost();
         building.hideCablePreview();
+        building.setTargetedCableId(null);
         buildPreview = null;
         targetedModule = null;
         targetedPowerNode = null;
+        targetedCable = null;
         cableValidation = null;
 
         targetNode = suit.incapacitated
@@ -1624,6 +1661,7 @@ export async function createMoonScene(
         cableStartNodeId,
         cableStartNodeName,
         targetedPowerNode,
+        targetedCable,
         cableValidation,
         lunarCycle: cycleSnapshot,
         rover: rover ? rover.getTelemetry() : IDLE_ROVER_TELEMETRY,

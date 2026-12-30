@@ -7,7 +7,11 @@ import {
   refundModuleCost,
   type PlacedModuleRecord,
 } from '../src/building/baseCatalog';
-import { computeBuildPlacement, PRINTER_BUILD_RADIUS } from '../src/building/snapping';
+import {
+  computeBuildPlacement,
+  findTargetedPowerCable,
+  PRINTER_BUILD_RADIUS,
+} from '../src/building/snapping';
 import {
   stepBaseSimulation,
   validatePowerCableConnection,
@@ -634,5 +638,112 @@ describe('Direct Solar vs Battery Night Behavior, Starship Battery Ports, 3D Pri
     });
     expect(offPads.playerInBaseSupply).toBe(false);
     expect(offPads.roverOnChargingDock).toBe(false);
+  });
+
+  it('scales battery charging and discharging rates proportionally across multiple solar panels, batteries, and devices', () => {
+    const sol1: PlacedModuleRecord = { id: 's1', kind: 'solar_panel', x: 10, y: 0, z: 10, rotationY: 0 };
+    const sol2: PlacedModuleRecord = { id: 's2', kind: 'solar_panel', x: 14, y: 0, z: 10, rotationY: 0 };
+    const bat1: PlacedModuleRecord = { id: 'b1', kind: 'battery_bank', x: 10, y: 0, z: 15, rotationY: 0 };
+    const bat2: PlacedModuleRecord = { id: 'b2', kind: 'battery_bank', x: 14, y: 0, z: 15, rotationY: 0 };
+    const ref1: PlacedModuleRecord = { id: 'r1', kind: 'regolith_refinery', x: 10, y: 0, z: 20, rotationY: 0 };
+    const ref2: PlacedModuleRecord = { id: 'r2', kind: 'regolith_refinery', x: 14, y: 0, z: 20, rotationY: 0 };
+
+    // 1 Solar -> 1 Battery: +7.0 kW into b1
+    const oneSolarOneBat = stepBaseSimulation({
+      prevBatteryLevels: { b1: 0 },
+      modules: [sol1, bat1],
+      cables: [{ id: 'c1', fromId: 's1', toId: 'b1' }],
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(oneSolarOneBat.batteryStatuses.b1.netKw).toBeCloseTo(7.0, 1);
+    const delta1S1B = oneSolarOneBat.batteryLevels.b1;
+
+    // 1 Solar -> 2 Batteries: each battery charges at half speed (+3.5 kW each)
+    const oneSolarTwoBats = stepBaseSimulation({
+      prevBatteryLevels: { b1: 0, b2: 0 },
+      modules: [sol1, bat1, bat2],
+      cables: [
+        { id: 'c1', fromId: 's1', toId: 'b1' },
+        { id: 'c2', fromId: 's1', toId: 'b2' },
+      ],
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(oneSolarTwoBats.batteryStatuses.b1.netKw).toBeCloseTo(3.5, 1);
+    expect(oneSolarTwoBats.batteryStatuses.b2.netKw).toBeCloseTo(3.5, 1);
+    expect(oneSolarTwoBats.batteryLevels.b1).toBeCloseTo(delta1S1B * 0.5, 2);
+    expect(oneSolarTwoBats.batteryLevels.b2).toBeCloseTo(delta1S1B * 0.5, 2);
+
+    // 2 Solars -> 1 Battery: charges twice as fast (+14.0 kW)
+    const twoSolarsOneBat = stepBaseSimulation({
+      prevBatteryLevels: { b1: 0 },
+      modules: [sol1, sol2, bat1],
+      cables: [
+        { id: 'c1', fromId: 's1', toId: 'b1' },
+        { id: 'c2', fromId: 's2', toId: 'b1' },
+      ],
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(twoSolarsOneBat.batteryStatuses.b1.netKw).toBeCloseTo(14.0, 1);
+    expect(twoSolarsOneBat.batteryLevels.b1).toBeCloseTo(delta1S1B * 2, 2);
+
+    // 2 Devices (-6.0 kW) -> 2 Batteries at night: each battery shares half the load (-3.0 kW each)
+    const twoDevsTwoBats = stepBaseSimulation({
+      prevBatteryLevels: { b1: 80, b2: 40 },
+      modules: [bat1, bat2, ref1, ref2],
+      cables: [
+        { id: 'c1', fromId: 'b1', toId: 'r1' },
+        { id: 'c2', fromId: 'b2', toId: 'r2' },
+        { id: 'c3', fromId: 'b1', toId: 'b2' },
+      ],
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 0.0,
+    });
+    expect(twoDevsTwoBats.batteryStatuses.b1.netKw).toBeCloseTo(-3.0, 1);
+    expect(twoDevsTwoBats.batteryStatuses.b2.netKw).toBeCloseTo(-3.0, 1);
+    // Batteries preserve their individual charge levels without teleporting energy between them
+    expect(twoDevsTwoBats.batteryLevels.b1).toBeCloseTo(78.5, 1);
+    expect(twoDevsTwoBats.batteryLevels.b2).toBeCloseTo(38.5, 1);
+  });
+
+  it('targets a hanging 3D power cable directly via raycast for removal', () => {
+    const modules: PlacedModuleRecord[] = [
+      { id: 's1', kind: 'solar_panel', x: 10, y: 0, z: 10, rotationY: 0 },
+      { id: 'b1', kind: 'battery_bank', x: 20, y: 0, z: 10, rotationY: 0 },
+    ];
+    const cables: PowerCableRecord[] = [{ id: 'cab-1', fromId: 's1', toId: 'b1' }];
+
+    // Midpoint of cable between (10, 1.45, 10) and (20, 1.75, 10) with sag ~0.65m is around (15, 0.95, 10)
+    const hit = findTargetedPowerCable(
+      { x: 15, y: 0.95, z: 5 },
+      { x: 0, y: 0, z: 1 },
+      cables,
+      modules,
+      0,
+    );
+    expect(hit).not.toBeNull();
+    expect(hit?.id).toBe('cab-1');
+    expect(hit?.fromId).toBe('s1');
+    expect(hit?.toId).toBe('b1');
+
+    // Ray pointing away does not hit
+    const miss = findTargetedPowerCable(
+      { x: 15, y: 0.95, z: 5 },
+      { x: 0, y: 0, z: -1 },
+      cables,
+      modules,
+      0,
+    );
+    expect(miss).toBeNull();
   });
 });

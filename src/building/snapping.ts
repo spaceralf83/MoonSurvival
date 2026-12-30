@@ -359,3 +359,97 @@ export function findTargetedPowerNode(
 
   return best;
 }
+
+export interface TargetedPowerCable {
+  id: string;
+  fromId: string;
+  toId: string;
+  fromName: string;
+  toName: string;
+  distance: number;
+}
+
+/**
+ * Analytic ray targeting against sagging 3D catenary power cables so the player can
+ * aim directly at any hanging power cable to remove it cleanly.
+ */
+export function findTargetedPowerCable(
+  rayOrigin: { x: number; y: number; z: number },
+  rayDir: { x: number; y: number; z: number },
+  cables: readonly { id: string; fromId: string; toId: string }[],
+  placedModules: readonly PlacedModuleRecord[],
+  starshipGroundY: number,
+  maxDistance = 16,
+  starshipPortPositions?: Readonly<Record<string, { x: number; y: number; z: number }>>,
+): TargetedPowerCable | null {
+  if (cables.length === 0) return null;
+
+  const resolveEndpoint = (
+    id: string,
+  ): { x: number; y: number; z: number; name: string } | null => {
+    const port = STARSHIP_TERMINAL_PORTS.find((p) => p.id === id);
+    if (port || id === 'starship_core') {
+      const p = port ?? STARSHIP_TERMINAL_PORTS[0];
+      const pos = starshipPortPositions?.[id] ?? starshipPortPositions?.[p.id];
+      return {
+        x: pos ? pos.x : p.x,
+        y: pos ? pos.y : starshipGroundY + p.y,
+        z: pos ? pos.z : p.z,
+        name: port ? port.label : 'Starship-Port 1 (O)',
+      };
+    }
+    const mod = placedModules.find((m) => m.id === id);
+    if (!mod) return null;
+    const def = MODULE_CATALOG[mod.kind];
+    return {
+      x: mod.x,
+      y: mod.y + def.terminalHeight,
+      z: mod.z,
+      name: def.name,
+    };
+  };
+
+  let best: TargetedPowerCable | null = null;
+  let bestDist = maxDistance;
+  const hitRadiusSq = 0.58 * 0.58;
+  const samples = 14;
+
+  for (const cable of cables) {
+    const start = resolveEndpoint(cable.fromId);
+    const end = resolveEndpoint(cable.toId);
+    if (!start || !end) continue;
+
+    const span = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
+    if (span < 0.2) continue;
+    const sag = Math.min(1.85, Math.max(0.18, span * 0.065));
+
+    // Sample interior points along the catenary arc (excluding endpoints so module terminals take priority)
+    for (let i = 1; i < samples; i++) {
+      const t = i / samples;
+      const px = start.x + (end.x - start.x) * t;
+      const pz = start.z + (end.z - start.z) * t;
+      const py = start.y + (end.y - start.y) * t - sag * (4 * t * (1 - t));
+
+      const ox = px - rayOrigin.x;
+      const oy = py - rayOrigin.y;
+      const oz = pz - rayOrigin.z;
+      const proj = ox * rayDir.x + oy * rayDir.y + oz * rayDir.z;
+      if (proj < 0.5 || proj > bestDist) continue;
+
+      const perpSq = ox * ox + oy * oy + oz * oz - proj * proj;
+      if (perpSq <= hitRadiusSq) {
+        bestDist = proj;
+        best = {
+          id: cable.id,
+          fromId: cable.fromId,
+          toId: cable.toId,
+          fromName: start.name,
+          toName: end.name,
+          distance: Math.round(proj * 10) / 10,
+        };
+      }
+    }
+  }
+
+  return best;
+}

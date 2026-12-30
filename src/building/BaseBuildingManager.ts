@@ -21,9 +21,11 @@ import {
 import {
   computeBuildPlacement,
   findTargetedPlacedModule,
+  findTargetedPowerCable,
   findTargetedPowerNode,
   PRINTER_BUILD_RADIUS,
   type PlacementCandidate,
+  type TargetedPowerCable,
   type TargetedPowerNode,
 } from './snapping';
 import {
@@ -202,6 +204,7 @@ export class BaseBuildingManager {
   private readonly unpoweredRedMat: StandardMaterial;
   private readonly cablePoweredMat: StandardMaterial;
   private readonly cableUnpoweredMat: StandardMaterial;
+  private readonly cableTargetedMat: StandardMaterial;
   private readonly ghostValidMat: StandardMaterial;
   private readonly ghostInvalidMat: StandardMaterial;
 
@@ -210,6 +213,9 @@ export class BaseBuildingManager {
   private ghostKind: ModuleKind | null = null;
   private ghostMeshes: Mesh[] = [];
   private conduitMeshes: Mesh[] = [];
+  private conduitMeshByCableId = new Map<string, Mesh>();
+  private conduitPoweredByCableId = new Map<string, boolean>();
+  private highlightedCableId: string | null = null;
   private printerRangeRings: Mesh[] = [];
   private previewCableMesh: Mesh | null = null;
   private moduleCounter = 1;
@@ -282,6 +288,11 @@ export class BaseBuildingManager {
     this.cableUnpoweredMat = new StandardMaterial('powerCableUnpoweredMat', scene);
     this.cableUnpoweredMat.diffuseColor = new Color3(0.25, 0.27, 0.3);
     this.cableUnpoweredMat.emissiveColor = new Color3(0.45, 0.26, 0.08);
+
+    this.cableTargetedMat = new StandardMaterial('powerCableTargetedMat', scene);
+    this.cableTargetedMat.emissiveColor = new Color3(1.0, 0.3, 0.24);
+    this.cableTargetedMat.diffuseColor = new Color3(0.95, 0.24, 0.2);
+    this.cableTargetedMat.disableLighting = true;
 
     this.ghostValidMat = new StandardMaterial('ghostValidMat', scene);
     this.ghostValidMat.emissiveColor = new Color3(0.18, 0.88, 0.78);
@@ -1255,8 +1266,30 @@ export class BaseBuildingManager {
     return { cable, reason: null };
   }
 
+  public findTargetedCable(rayOrigin: Vector3, rayDir: Vector3): TargetedPowerCable | null {
+    return findTargetedPowerCable(
+      rayOrigin,
+      rayDir,
+      this.getCables(),
+      this.getRecords(),
+      this.starshipGroundY,
+      16,
+      this.starshipTerminalPositions,
+    );
+  }
+
   public removeCableBetween(aId: string, bId: string): boolean {
     return this.cables.delete(canonicalCableKey(aId, bId));
+  }
+
+  public removeCableById(cableId: string): PowerCableRecord | null {
+    for (const [key, cab] of Array.from(this.cables.entries())) {
+      if (cab.id === cableId) {
+        this.cables.delete(key);
+        return cab;
+      }
+    }
+    return null;
   }
 
   public removeCablesForNode(nodeId: string): number {
@@ -1287,6 +1320,27 @@ export class BaseBuildingManager {
           fromId: cab.fromId,
           toId: cab.toId,
         });
+      }
+    }
+  }
+
+  /**
+   * Highlights a directly aimed 3D power cable in red/amber for clear removal feedback.
+   */
+  public setTargetedCableId(cableId: string | null): void {
+    if (cableId === this.highlightedCableId) return;
+    if (this.highlightedCableId) {
+      const prevMesh = this.conduitMeshByCableId.get(this.highlightedCableId);
+      if (prevMesh) {
+        const wasPowered = this.conduitPoweredByCableId.get(this.highlightedCableId) ?? false;
+        prevMesh.material = wasPowered ? this.cablePoweredMat : this.cableUnpoweredMat;
+      }
+    }
+    this.highlightedCableId = cableId;
+    if (cableId) {
+      const nextMesh = this.conduitMeshByCableId.get(cableId);
+      if (nextMesh) {
+        nextMesh.material = this.cableTargetedMat;
       }
     }
   }
@@ -1347,6 +1401,8 @@ export class BaseBuildingManager {
       pipe.dispose();
     }
     this.conduitMeshes = [];
+    this.conduitMeshByCableId.clear();
+    this.conduitPoweredByCableId.clear();
 
     const poweredSet = new Set(poweredModuleIds);
     const activePrinterSet = new Set(activePrinterIds);
@@ -1385,10 +1441,17 @@ export class BaseBuildingManager {
         { path, radius: 0.048, tessellation: 8, updatable: false },
         this.scene,
       );
-      cableMesh.material = link.powered ? this.cablePoweredMat : this.cableUnpoweredMat;
+      cableMesh.material =
+        link.id === this.highlightedCableId
+          ? this.cableTargetedMat
+          : link.powered
+            ? this.cablePoweredMat
+            : this.cableUnpoweredMat;
       cableMesh.isPickable = false;
       cableMesh.freezeWorldMatrix();
       this.conduitMeshes.push(cableMesh);
+      this.conduitMeshByCableId.set(link.id, cableMesh);
+      this.conduitPoweredByCableId.set(link.id, link.powered);
     }
   }
 
@@ -1459,6 +1522,9 @@ export class BaseBuildingManager {
     this.setPrinterRangeVisible(false);
     for (const pipe of this.conduitMeshes) pipe.dispose();
     this.conduitMeshes = [];
+    this.conduitMeshByCableId.clear();
+    this.conduitPoweredByCableId.clear();
+    this.highlightedCableId = null;
     for (const id of Array.from(this.built.keys())) {
       this.removeModule(id);
     }
@@ -1476,6 +1542,7 @@ export class BaseBuildingManager {
     this.unpoweredRedMat.dispose();
     this.cablePoweredMat.dispose();
     this.cableUnpoweredMat.dispose();
+    this.cableTargetedMat.dispose();
     this.ghostValidMat.dispose();
     this.ghostInvalidMat.dispose();
   }

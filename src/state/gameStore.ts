@@ -14,7 +14,11 @@ import {
   type BaseSimulationState,
   type CableValidationResult,
 } from '../building/baseSimulation';
-import type { PlacementCandidate, TargetedPowerNode } from '../building/snapping';
+import type {
+  PlacementCandidate,
+  TargetedPowerCable,
+  TargetedPowerNode,
+} from '../building/snapping';
 import {
   evaluateLunarCycle,
   INITIAL_LUNAR_CYCLE_PHASE,
@@ -62,6 +66,7 @@ export interface TelemetrySnapshot {
   cableStartNodeId: string | null;
   cableStartNodeName: string | null;
   targetedPowerNode: TargetedPowerNode | null;
+  targetedCable?: TargetedPowerCable | null;
   cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
@@ -107,6 +112,7 @@ export interface GameHudState {
   cableStartNodeId: string | null;
   cableStartNodeName: string | null;
   targetedPowerNode: TargetedPowerNode | null;
+  targetedCable: TargetedPowerCable | null;
   cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
@@ -276,6 +282,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     cableStartNodeId: null,
     cableStartNodeName: null,
     targetedPowerNode: null,
+    targetedCable: null,
     cableValidation: null,
     lunarCycle: evaluateLunarCycle(INITIAL_LUNAR_CYCLE_PHASE),
     rover: DEFAULT_ROVER_TELEMETRY,
@@ -337,6 +344,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         cableStartNodeId: snapshot.cableStartNodeId,
         cableStartNodeName: snapshot.cableStartNodeName,
         targetedPowerNode: snapshot.targetedPowerNode,
+        targetedCable: snapshot.targetedCable ?? null,
         cableValidation: snapshot.cableValidation,
         lunarCycle: snapshot.lunarCycle,
         rover: snapshot.rover,

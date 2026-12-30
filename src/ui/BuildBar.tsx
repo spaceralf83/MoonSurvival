@@ -51,6 +51,7 @@ export function BuildBar({
   const cableStartNodeId = useStore((s) => s.cableStartNodeId);
   const cableStartNodeName = useStore((s) => s.cableStartNodeName);
   const targetedPowerNode = useStore((s) => s.targetedPowerNode);
+  const targetedCable = useStore((s) => s.targetedCable);
   const cableValidation = useStore((s) => s.cableValidation);
   const inventory = useStore((s) => s.inventory);
   const settingsOpen = useStore((s) => s.settingsOpen);
@@ -75,7 +76,7 @@ export function BuildBar({
             ⚡ STROMKABEL (1 ERZ)
           </span>
           <span class="text-white/15">|</span>
-          {!canAffordCable && !cableValidation?.alreadyConnected ? (
+          {!canAffordCable && !cableValidation?.alreadyConnected && !targetedCable ? (
             <span class="text-[11px] text-red-400">Ressourcen fehlen (1 Erz)</span>
           ) : cableStartNodeId ? (
             <span class="text-[11px] text-zinc-200 spx-num">
@@ -84,11 +85,15 @@ export function BuildBar({
                 ? `${targetedPowerNode.name} (${cableValidation?.distance ?? '?'} m)`
                 : 'Zielmodul anvisieren'}
             </span>
+          ) : targetedCable ? (
+            <span class="text-[11px] text-red-300">
+              KABEL: {targetedCable.fromName} ↔ {targetedCable.toName}
+            </span>
           ) : (
             <span class="text-[11px] text-zinc-300">
               {targetedPowerNode
                 ? `TARGET: ${targetedPowerNode.name}`
-                : 'Solar-Array, Akku, Modul oder Starship-Port anvisieren'}
+                : 'Solar-Array, Akku, Modul, Kabel oder Starship-Port anvisieren'}
             </span>
           )}
 
@@ -120,14 +125,18 @@ export function BuildBar({
               </button>
             )}
 
-            {!cableStartNodeId && targetedPowerNode && (
+            {!cableStartNodeId && (targetedCable || targetedPowerNode) && (
               <button
                 type="button"
                 onClick={onDisconnectCables}
                 class="min-h-[30px] rounded-md border border-red-500/40 bg-red-500/15 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-red-300 hover:bg-red-500/25 cursor-pointer"
-                title="Alle Kabel dieses Moduls entfernen (Taste X)"
+                title={
+                  targetedCable
+                    ? 'Anvisiertes Stromkabel entfernen (Taste X)'
+                    : 'Alle Kabel dieses Moduls entfernen (Taste X)'
+                }
               >
-                Lösen [X]
+                {targetedCable ? 'Kabel entfernen [X]' : 'Kabel lösen [X]'}
               </button>
             )}
 
@@ -179,7 +188,7 @@ export function BuildBar({
               Platzieren
             </button>
 
-            {targetedModule && (
+            {targetedModule ? (
               <button
                 type="button"
                 onClick={onDismantle}
@@ -188,7 +197,16 @@ export function BuildBar({
               >
                 Rückbau: {targetedModule.name} [X]
               </button>
-            )}
+            ) : targetedCable ? (
+              <button
+                type="button"
+                onClick={onDismantle}
+                class="min-h-[30px] rounded-md border border-red-500/40 bg-red-500/15 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-red-300 hover:bg-red-500/25 cursor-pointer"
+                title="Anvisiertes Stromkabel entfernen (Taste X)"
+              >
+                Kabel entfernen [X]
+              </button>
+            ) : null}
 
             <button
               type="button"

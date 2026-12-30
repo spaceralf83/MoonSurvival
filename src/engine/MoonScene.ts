@@ -591,8 +591,8 @@ export async function createMoonScene(
     dynamicBodies.push({ mesh: crate, aggregate });
   };
 
-  spawnCrateAt(-4.8, starship.groundY + 3.2, -5.2);
-  spawnCrateAt(-3.6, starship.groundY + 4.4, -5.9);
+  spawnCrateAt(-8.8, starship.groundY + 3.2, -9.4);
+  spawnCrateAt(-7.4, starship.groundY + 4.4, -10.2);
 
   const dropSupplyCrate = () => {
     const activeCam = inRover ? rover.camera : player.camera;
@@ -1046,10 +1046,10 @@ export async function createMoonScene(
       cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
     }
 
-    // Check whether Rover sits near Starship apron or a powered base Charging Dock
+    // Check whether Rover sits near the 1:1 Starship or a powered base Charging Dock
     const roverPosBefore = rover.getPosition();
     const roverNearPower =
-      Math.hypot(roverPosBefore.x, roverPosBefore.z) <= 14 || baseSim.playerInBaseSupply;
+      Math.hypot(roverPosBefore.x, roverPosBefore.z) <= 18 || baseSim.playerInBaseSupply;
 
     if (!suit.incapacitated) {
       if (inRover) {

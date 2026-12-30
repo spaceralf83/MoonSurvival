@@ -17,11 +17,11 @@ import { DEFAULT_WORLD_SEED, sampleLunarHeight } from '../terrain/lunarHeightmap
 /** Virtual network node ID used to connect external power cables directly to the landed Starship. */
 export const STARSHIP_NODE_ID = 'starship_core';
 
-/** Radius (m) around the Starship where the Optimus robot & Rover recharge automatically. */
-export const STARSHIP_SUPPLY_RADIUS = 8.4;
+/** Radius (m) around the 1:1 Starship where the Optimus robot & Rover recharge directly. */
+export const STARSHIP_SUPPLY_RADIUS = 16.0;
 
-/** Minimum horizontal clearance around (0, 0) where player modules cannot overlap the Starship legs. */
-export const STARSHIP_PAD_BLOCK_RADIUS = 5.4;
+/** Minimum horizontal clearance around (0, 0) where player modules cannot overlap the 9 m Starship & legs. */
+export const STARSHIP_PAD_BLOCK_RADIUS = 8.8;
 
 /** Continuous auxiliary reactor/solar bus output (kW) & internal buffer battery (kWh) of the landed Starship. */
 export const STARSHIP_POWER_GEN_KW = 4.5;
@@ -29,9 +29,9 @@ export const STARSHIP_BATTERY_CAPACITY = 60;
 
 /** Local world offset of the Starship external power cable junction terminal relative to (0, groundY, 0). */
 export const STARSHIP_TERMINAL_OFFSET = {
-  x: 4.35,
+  x: 7.9,
   y: 1.85,
-  z: 1.4,
+  z: 2.5,
 } as const;
 
 export interface StarshipBaseHandle {
@@ -44,13 +44,9 @@ export interface StarshipBaseHandle {
 }
 
 /**
- * Constructs a landed SpaceX Starship (Lunar HLS / Stainless-Steel variant) at world origin (0, groundY, 0).
- * Features:
- * - Sintered basalt landing apron with glowing charging zone ring
- * - 6 splayed lunar landing legs + Raptor Vacuum / Sea-Level engine cluster
- * - Brushed stainless-steel cylindrical fuselage, weld rings, thermal heatshield belly & HLS upper deck
- * - Smooth ogive nosecone, crew observation windows, aft & forward aero flaps
- * - Base cargo ramp & external Power Junction Terminal for drawing power cables to the base grid
+ * Constructs a true 1:1 scale landed SpaceX Starship (Lunar HLS / Stainless-Steel variant,
+ * 50 m tall, 9.0 m hull diameter) resting directly on the lunar regolith at world origin (0, groundY, 0).
+ * Serves as the initial charging station and power bus for the Optimus robot & Rover (no landing pad).
  */
 export function createStarshipBase(
   scene: Scene,
@@ -125,82 +121,48 @@ export function createStarshipBase(
     return mesh;
   };
 
-  // 1. Sintered lunar landing pad apron & glowing charging perimeter ring
-  const pad = MeshBuilder.CreateCylinder(
-    'starshipLandingApron',
-    { diameter: 10.6, height: 0.22, tessellation: 24 },
-    scene,
-  );
-  pad.position.set(0, 0.11, 0);
-  addPart(pad, darkMetalMat, false);
-
-  const padCollider = MeshBuilder.CreateCylinder(
-    'starshipLandingApronCol',
-    { diameter: 10.6, height: 0.24, tessellation: 12 },
-    scene,
-  );
-  padCollider.position.set(0, groundY + 0.11, 0);
-  padCollider.isVisible = false;
-  padCollider.isPickable = false;
-  padCollider.freezeWorldMatrix();
-  meshes.push(padCollider);
-  aggregates.push(
-    new PhysicsAggregate(
-      padCollider,
-      PhysicsShapeType.CYLINDER,
-      { mass: 0, restitution: 0.08, friction: 0.85 },
-      scene,
-    ),
-  );
-
-  const chargingRing = MeshBuilder.CreateTorus(
-    'starshipChargingRing',
-    { diameter: 9.8, thickness: 0.08, tessellation: 40 },
-    scene,
-  );
-  chargingRing.position.set(0, 0.23, 0);
-  addPart(chargingRing, cyanGlowMat, false);
-
-  // 2. Aft engine skirt (elevated 2.5m above pad on 6 lunar landing legs)
-  const skirtBottomY = 2.4;
-  const mainCylinderHeight = 14.8;
-  const hullDiameter = 4.9;
+  // 1. True 1:1 cylindrical fuselage (9.0 m diameter, elevated 4.2 m on 6 lunar landing legs)
+  const skirtBottomY = 4.2;
+  const lowerHullHeight = 18.0;
+  const upperHullHeight = 9.6;
+  const mainCylinderHeight = lowerHullHeight + upperHullHeight; // 27.6 m
+  const hullDiameter = 9.0;
 
   const lowerHull = MeshBuilder.CreateCylinder(
     'starshipLowerHull',
-    { diameter: hullDiameter, height: 9.6, tessellation: 32 },
+    { diameter: hullDiameter, height: lowerHullHeight, tessellation: 36 },
     scene,
   );
-  lowerHull.position.set(0, skirtBottomY + 4.8, 0);
+  lowerHull.position.set(0, skirtBottomY + lowerHullHeight * 0.5, 0);
   addPart(lowerHull, stainlessMat, true);
 
   // Upper HLS white pressurized crew & solar collar section
   const upperHull = MeshBuilder.CreateCylinder(
     'starshipUpperHull',
-    { diameter: hullDiameter + 0.04, height: 5.2, tessellation: 32 },
+    { diameter: hullDiameter + 0.06, height: upperHullHeight, tessellation: 36 },
     scene,
   );
-  upperHull.position.set(0, skirtBottomY + 9.6 + 2.6, 0);
+  upperHull.position.set(0, skirtBottomY + lowerHullHeight + upperHullHeight * 0.5, 0);
   addPart(upperHull, hlsWhiteMat, true);
 
-  // Stainless circumferential weld-seam rings
-  for (const ringY of [2.55, 5.2, 8.0, 10.8, 12.0, 14.6, 17.1]) {
+  // Stainless circumferential weld-seam rings along the 9 m barrel
+  for (const ringY of [4.4, 8.8, 13.2, 17.6, 22.2, 26.8, 31.6]) {
     const seam = MeshBuilder.CreateTorus(
       `starshipWeldRing_${ringY}`,
-      { diameter: hullDiameter + 0.08, thickness: 0.07, tessellation: 32 },
+      { diameter: hullDiameter + 0.12, thickness: 0.1, tessellation: 36 },
       scene,
     );
     seam.position.set(0, ringY, 0);
     addPart(seam, darkMetalMat, false);
   }
 
-  // Ceramic heatshield tile spine along the windward (+Z) flank
+  // Ceramic heatshield tile spine along the windward flank
   const heatshield = MeshBuilder.CreateCylinder(
     'starshipHeatshield',
     {
-      diameter: hullDiameter + 0.12,
-      height: mainCylinderHeight - 0.6,
-      tessellation: 24,
+      diameter: hullDiameter + 0.18,
+      height: mainCylinderHeight - 1.0,
+      tessellation: 28,
       arc: 0.42,
     },
     scene,
@@ -209,19 +171,19 @@ export function createStarshipBase(
   heatshield.rotation.y = Math.PI * 0.3;
   addPart(heatshield, heatshieldMat, false);
 
-  // 3. Smooth multi-segment Ogive Nosecone (y = 17.2 .. 26.8 m)
+  // 2. Smooth multi-segment Ogive Nosecone (y = 31.8 .. 49.0 m, total height ~50 m)
   const noseStartY = skirtBottomY + mainCylinderHeight;
   const noseSections: Array<{ h: number; dBot: number; dTop: number; mat: PBRMaterial }> = [
-    { h: 2.6, dBot: hullDiameter + 0.02, dTop: 4.35, mat: hlsWhiteMat },
-    { h: 2.4, dBot: 4.35, dTop: 3.45, mat: stainlessMat },
-    { h: 2.2, dBot: 3.45, dTop: 2.25, mat: stainlessMat },
-    { h: 1.8, dBot: 2.25, dTop: 0.92, mat: stainlessMat },
+    { h: 4.8, dBot: hullDiameter + 0.04, dTop: 8.05, mat: hlsWhiteMat },
+    { h: 4.6, dBot: 8.05, dTop: 6.35, mat: stainlessMat },
+    { h: 4.2, dBot: 6.35, dTop: 4.15, mat: stainlessMat },
+    { h: 3.6, dBot: 4.15, dTop: 1.75, mat: stainlessMat },
   ];
   let cursorY = noseStartY;
   noseSections.forEach((sec, idx) => {
     const seg = MeshBuilder.CreateCylinder(
       `starshipNose_${idx}`,
-      { diameterBottom: sec.dBot, diameterTop: sec.dTop, height: sec.h, tessellation: 28 },
+      { diameterBottom: sec.dBot, diameterTop: sec.dTop, height: sec.h, tessellation: 32 },
       scene,
     );
     seg.position.set(0, cursorY + sec.h * 0.5, 0);
@@ -229,10 +191,10 @@ export function createStarshipBase(
     cursorY += sec.h;
   });
 
-  // Rounded nose tip dome + red aviation strobe beacon
+  // Rounded nose tip dome (~49.9 m) + red aviation strobe beacon (~50.3 m)
   const noseCap = MeshBuilder.CreateSphere(
     'starshipNoseCap',
-    { diameter: 0.94, segments: 14 },
+    { diameter: 1.78, segments: 16 },
     scene,
   );
   noseCap.position.set(0, cursorY, 0);
@@ -240,142 +202,164 @@ export function createStarshipBase(
 
   const noseTipBeacon = MeshBuilder.CreateSphere(
     'starshipTipBeacon',
-    { diameter: 0.24, segments: 10 },
+    { diameter: 0.38, segments: 10 },
     scene,
   );
-  noseTipBeacon.position.set(0, cursorY + 0.55, 0);
+  noseTipBeacon.position.set(0, cursorY + 1.05, 0);
   addPart(noseTipBeacon, redBeaconMat, false);
 
-  // 4. Crew deck panoramic windows & mid-body HLS solar/radiator band
+  // 3. Crew deck panoramic windows
   const windowBand = MeshBuilder.CreateCylinder(
     'starshipCrewWindows',
-    { diameter: hullDiameter + 0.14, height: 0.85, tessellation: 28, arc: 0.36 },
+    { diameter: hullDiameter + 0.2, height: 1.45, tessellation: 32, arc: 0.36 },
     scene,
   );
-  windowBand.position.set(0, noseStartY - 1.3, 0);
+  windowBand.position.set(0, noseStartY - 2.4, 0);
   windowBand.rotation.y = -Math.PI * 0.68;
   addPart(windowBand, warmCabinMat, false);
 
-  // 5. Aft Aerodynamic Flaps (2 large left/right fins) & Forward Canard Flaps (2 upper fins)
+  // 4. Aft Aerodynamic Flaps & Forward Canard Flaps (1:1 scale)
   for (const side of [-1, 1]) {
     const aftFlap = MeshBuilder.CreateBox(
       `starshipAftFlap_${side}`,
-      { width: 2.35, height: 5.4, depth: 0.28 },
+      { width: 4.2, height: 9.8, depth: 0.48 },
       scene,
     );
-    aftFlap.position.set(side * (hullDiameter * 0.5 + 0.92), skirtBottomY + 2.9, 0.25);
+    aftFlap.position.set(side * (hullDiameter * 0.5 + 1.65), skirtBottomY + 5.2, 0.42);
     aftFlap.rotation.y = side * -0.14;
     aftFlap.rotation.z = side * 0.08;
     addPart(aftFlap, heatshieldMat, true);
 
     const aftHinge = MeshBuilder.CreateCylinder(
       `starshipAftHinge_${side}`,
-      { diameter: 0.34, height: 5.5, tessellation: 10 },
+      { diameter: 0.58, height: 10.0, tessellation: 10 },
       scene,
     );
-    aftHinge.position.set(side * (hullDiameter * 0.5 + 0.02), skirtBottomY + 2.9, 0.15);
+    aftHinge.position.set(side * (hullDiameter * 0.5 + 0.04), skirtBottomY + 5.2, 0.24);
     addPart(aftHinge, darkMetalMat, false);
 
     const fwdFlap = MeshBuilder.CreateBox(
       `starshipFwdFlap_${side}`,
-      { width: 1.55, height: 3.1, depth: 0.22 },
+      { width: 2.8, height: 5.6, depth: 0.38 },
       scene,
     );
-    fwdFlap.position.set(side * 2.25, noseStartY + 3.1, 0.18);
+    fwdFlap.position.set(side * 4.1, noseStartY + 5.8, 0.32);
     fwdFlap.rotation.z = side * 0.34;
     fwdFlap.rotation.y = side * -0.12;
     addPart(fwdFlap, heatshieldMat, true);
   }
 
-  // 6. 6 Splayed Lunar Landing Legs + Footpads
+  // 5. 6 Splayed Lunar Landing Legs + Wide Footpads resting directly on natural lunar regolith
   const legCount = 6;
+  const topR = hullDiameter * 0.48;
+  const botR = 7.4;
   for (let i = 0; i < legCount; i++) {
     const angle = (i / legCount) * Math.PI * 2 + Math.PI / 6;
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
+    const footWorldX = cosA * botR;
+    const footWorldZ = sinA * botR;
+    const footLocalY = sampleLunarHeight(footWorldX, footWorldZ, seed) - groundY;
 
-    // Outer telescopic strut
+    const topY = skirtBottomY + 1.8;
+    const legHeight = Math.hypot(botR - topR, topY - footLocalY);
+    const tiltAngle = Math.atan2(botR - topR, topY - footLocalY);
+
     const strut = MeshBuilder.CreateCylinder(
       `starshipLegStrut_${i}`,
-      { diameterTop: 0.28, diameterBottom: 0.2, height: 3.8, tessellation: 10 },
+      { diameterTop: 0.48, diameterBottom: 0.34, height: legHeight, tessellation: 10 },
       scene,
     );
-    const topR = hullDiameter * 0.48;
-    const botR = 4.1;
     const midR = (topR + botR) * 0.5;
-    strut.position.set(cosA * midR, 1.85, sinA * midR);
-    strut.rotation.z = -cosA * 0.48;
-    strut.rotation.x = sinA * 0.48;
+    strut.position.set(cosA * midR, (topY + footLocalY) * 0.5, sinA * midR);
+    strut.rotation.z = -cosA * tiltAngle;
+    strut.rotation.x = sinA * tiltAngle;
     addPart(strut, darkMetalMat, true);
 
-    // Wide circular lunar footpad
     const footpad = MeshBuilder.CreateCylinder(
       `starshipFootpad_${i}`,
-      { diameter: 1.05, height: 0.18, tessellation: 12 },
+      { diameter: 1.85, height: 0.28, tessellation: 14 },
       scene,
     );
-    footpad.position.set(cosA * botR, 0.26, sinA * botR);
+    footpad.position.set(footWorldX, footLocalY + 0.12, footWorldZ);
     addPart(footpad, darkMetalMat, true);
   }
 
-  // 7. Raptor Engine Bell Cluster underneath the skirt (3 outer RVac + 3 inner Sea-Level)
+  // 6. Raptor Engine Bell Cluster underneath the skirt (3 outer RVac + 3 inner Sea-Level)
   const enginePositions: Array<{ x: number; z: number; diamBot: number; h: number }> = [];
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
-    enginePositions.push({ x: Math.cos(a) * 1.45, z: Math.sin(a) * 1.45, diamBot: 1.25, h: 1.4 });
+    enginePositions.push({ x: Math.cos(a) * 2.65, z: Math.sin(a) * 2.65, diamBot: 2.3, h: 2.5 });
     const aInner = a + Math.PI / 3;
     enginePositions.push({
-      x: Math.cos(aInner) * 0.62,
-      z: Math.sin(aInner) * 0.62,
-      diamBot: 0.72,
-      h: 1.0,
+      x: Math.cos(aInner) * 1.15,
+      z: Math.sin(aInner) * 1.15,
+      diamBot: 1.32,
+      h: 1.85,
     });
   }
   enginePositions.forEach((eng, idx) => {
     const bell = MeshBuilder.CreateCylinder(
       `starshipRaptor_${idx}`,
-      { diameterTop: eng.diamBot * 0.38, diameterBottom: eng.diamBot, height: eng.h, tessellation: 14 },
+      { diameterTop: eng.diamBot * 0.38, diameterBottom: eng.diamBot, height: eng.h, tessellation: 16 },
       scene,
     );
     bell.position.set(eng.x, skirtBottomY - eng.h * 0.38, eng.z);
     addPart(bell, nozzleMat, false);
   });
 
-  // 8. Lunar Cargo Elevator Airlock Bay + Base Boarding Platform (facing player spawn -X/-Z)
+  // 7. Lunar HLS Cargo Elevator Bay + Surface Boarding Platform (facing player spawn -X/-Z)
   const airlockDoor = MeshBuilder.CreateBox(
     'starshipAirlockDoor',
-    { width: 1.5, height: 2.3, depth: 0.26 },
+    { width: 2.2, height: 3.1, depth: 0.34 },
     scene,
   );
-  airlockDoor.position.set(-1.78, skirtBottomY + 1.5, -1.78);
+  airlockDoor.position.set(-3.25, skirtBottomY + 18.8, -3.25);
   airlockDoor.rotation.y = Math.PI * 0.25;
   addPart(airlockDoor, darkMetalMat, false);
 
   const elevatorRail = MeshBuilder.CreateBox(
     'starshipElevatorRail',
-    { width: 0.28, height: 10.5, depth: 0.28 },
+    { width: 0.38, height: 24.5, depth: 0.38 },
     scene,
   );
-  elevatorRail.position.set(-2.05, 5.4, -2.05);
+  elevatorRail.position.set(-3.65, 12.25, -3.65);
   elevatorRail.rotation.y = Math.PI * 0.25;
   addPart(elevatorRail, darkMetalMat, true);
 
+  const rampLocalY = sampleLunarHeight(-4.95, -4.95, seed) - groundY;
   const boardingRamp = MeshBuilder.CreateBox(
     'starshipBoardingPlatform',
-    { width: 2.1, height: 0.16, depth: 2.4 },
+    { width: 2.6, height: 0.18, depth: 2.8 },
     scene,
   );
-  boardingRamp.position.set(-2.85, 0.32, -2.85);
+  boardingRamp.position.set(-4.95, rampLocalY + 0.1, -4.95);
   boardingRamp.rotation.y = Math.PI * 0.25;
   addPart(boardingRamp, darkMetalMat, false);
 
-  // 9. External Power Distribution Terminal (Starship -> Base Power Cable Junction)
-  const termPedestal = MeshBuilder.CreateBox(
-    'starshipPowerPedestal',
-    { width: 0.9, height: 1.45, depth: 0.9 },
+  // Subtle glowing charging-bay strip on the boarding platform indicating Starship acts as initial charger
+  const chargeStrip = MeshBuilder.CreateBox(
+    'starshipChargeStrip',
+    { width: 2.2, height: 0.05, depth: 0.18 },
     scene,
   );
-  termPedestal.position.set(STARSHIP_TERMINAL_OFFSET.x, 0.725, STARSHIP_TERMINAL_OFFSET.z);
+  chargeStrip.position.set(-5.65, rampLocalY + 0.21, -5.65);
+  chargeStrip.rotation.y = Math.PI * 0.25;
+  addPart(chargeStrip, cyanGlowMat, false);
+
+  // 8. External Power Distribution Terminal (Starship -> Base Power Cable Junction)
+  const termGroundLocalY =
+    sampleLunarHeight(STARSHIP_TERMINAL_OFFSET.x, STARSHIP_TERMINAL_OFFSET.z, seed) - groundY;
+  const termPedestal = MeshBuilder.CreateBox(
+    'starshipPowerPedestal',
+    { width: 0.95, height: 1.45, depth: 0.95 },
+    scene,
+  );
+  termPedestal.position.set(
+    STARSHIP_TERMINAL_OFFSET.x,
+    termGroundLocalY + 0.725,
+    STARSHIP_TERMINAL_OFFSET.z,
+  );
   addPart(termPedestal, darkMetalMat, true);
 
   const termMast = MeshBuilder.CreateCylinder(
@@ -383,7 +367,11 @@ export function createStarshipBase(
     { diameter: 0.16, height: 0.7, tessellation: 10 },
     scene,
   );
-  termMast.position.set(STARSHIP_TERMINAL_OFFSET.x, 1.65, STARSHIP_TERMINAL_OFFSET.z);
+  termMast.position.set(
+    STARSHIP_TERMINAL_OFFSET.x,
+    termGroundLocalY + 1.65,
+    STARSHIP_TERMINAL_OFFSET.z,
+  );
   addPart(termMast, stainlessMat, true);
 
   const termRing = MeshBuilder.CreateTorus(
@@ -393,25 +381,25 @@ export function createStarshipBase(
   );
   termRing.position.set(
     STARSHIP_TERMINAL_OFFSET.x,
-    STARSHIP_TERMINAL_OFFSET.y,
+    termGroundLocalY + STARSHIP_TERMINAL_OFFSET.y,
     STARSHIP_TERMINAL_OFFSET.z,
   );
   addPart(termRing, cyanGlowMat, false);
 
-  // Ground floodlight around the Starship base apron for lunar night visibility
-  const apronLight = new PointLight('starshipApronLight', new Vector3(-3.6, 5.2, -3.6), scene);
+  // Ground floodlight around the Starship base for lunar night visibility
+  const apronLight = new PointLight('starshipApronLight', new Vector3(-6.2, 8.5, -6.2), scene);
   apronLight.parent = root;
-  apronLight.intensity = 22;
-  apronLight.range = 22;
+  apronLight.intensity = 42;
+  apronLight.range = 34;
   apronLight.diffuse = new Color3(0.84, 0.94, 1.0);
 
-  // 10. Static Havok collision cylinder for the Starship fuselage + engine bay
+  // 9. Static Havok collision cylinder for the 9 m Starship fuselage + engine bay
   const hullCollider = MeshBuilder.CreateCylinder(
     'starshipHullCollider',
-    { diameter: 5.5, height: 26, tessellation: 12 },
+    { diameter: 9.6, height: 49, tessellation: 14 },
     scene,
   );
-  hullCollider.position.set(0, groundY + 13.0, 0);
+  hullCollider.position.set(0, groundY + 24.5, 0);
   hullCollider.isVisible = false;
   hullCollider.isPickable = false;
   hullCollider.freezeWorldMatrix();
@@ -432,7 +420,7 @@ export function createStarshipBase(
 
   const terminalPosition = new Vector3(
     STARSHIP_TERMINAL_OFFSET.x,
-    groundY + STARSHIP_TERMINAL_OFFSET.y,
+    groundY + termGroundLocalY + STARSHIP_TERMINAL_OFFSET.y,
     STARSHIP_TERMINAL_OFFSET.z,
   );
 

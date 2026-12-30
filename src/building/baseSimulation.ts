@@ -2,6 +2,7 @@ import {
   STARSHIP_BATTERY_CAPACITY,
   STARSHIP_NODE_ID,
   STARSHIP_POWER_GEN_KW,
+  STARSHIP_TERMINAL_OFFSET,
 } from '../world/StarshipBase';
 import { MODULE_CATALOG, type PlacedModuleRecord, type TechTier } from './baseCatalog';
 
@@ -124,7 +125,9 @@ export function validatePowerCableConnection(params: {
   }
 
   const getPos = (id: string): { x: number; z: number } | null => {
-    if (id === STARSHIP_NODE_ID) return { x: 4.35, z: 1.4 };
+    if (id === STARSHIP_NODE_ID) {
+      return { x: STARSHIP_TERMINAL_OFFSET.x, z: STARSHIP_TERMINAL_OFFSET.z };
+    }
     const mod = modules.find((m) => m.id === id);
     return mod ? { x: mod.x, z: mod.z } : null;
   };

@@ -17,9 +17,9 @@ import type { InputFrame } from '../input/InputManager';
 import { DEFAULT_WORLD_SEED, sampleLunarHeight } from '../terrain/lunarHeightmap';
 
 export const DEFAULT_ROVER_SPAWN = {
-  x: -8.4,
-  z: -1.6,
-  yaw: 0.65,
+  x: -12.5,
+  z: -3.5,
+  yaw: 0.55,
 } as const;
 
 export const ROVER_BOARD_RANGE_M = 6.2;

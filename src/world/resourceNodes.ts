@@ -26,8 +26,8 @@ const DEFAULT_STARTER_NODES: ReadonlyArray<{
   z: number;
   yieldAmount: number;
 }> = [
-  { id: 'starter:regolith:0', kind: 'regolith', x: 13.4, z: 6.2, yieldAmount: 4 },
-  { id: 'starter:ore:1', kind: 'ore', x: -12.6, z: 10.8, yieldAmount: 4 },
+  { id: 'starter:regolith:0', kind: 'regolith', x: 16.4, z: 7.6, yieldAmount: 4 },
+  { id: 'starter:ore:1', kind: 'ore', x: -15.2, z: 12.4, yieldAmount: 4 },
 ];
 
 /** Deep crater depression threshold below which permanently shadowed Water Ice can exist. */
@@ -52,7 +52,7 @@ export function generateFreshResourceSeed(previousSeed?: number): number {
 }
 
 /**
- * Computes the two starter outcrops around the Starship apron.
+ * Computes the two starter outcrops around the Starship landing zone.
  * When `resourceSeed === worldSeed`, returns the classic starter coordinates;
  * on fresh permadeath seeds, repositions them deterministically around the landing zone.
  */
@@ -72,9 +72,9 @@ function getStarterNodesForSeed(
   }
 
   const angle0 = hash2D(1, 7, resourceSeed) * Math.PI * 2;
-  const dist0 = 13.5 + hash2D(2, 13, resourceSeed) * 4.2;
+  const dist0 = 16.2 + hash2D(2, 13, resourceSeed) * 4.2;
   const angle1 = angle0 + Math.PI * (0.78 + hash2D(3, 19, resourceSeed) * 0.44);
-  const dist1 = 13.5 + hash2D(4, 29, resourceSeed) * 4.5;
+  const dist1 = 16.2 + hash2D(4, 29, resourceSeed) * 4.5;
 
   return [
     {
@@ -113,7 +113,7 @@ export function generateChunkResourceNodes(
 ): ResourceNodeSpec[] {
   const nodes: ResourceNodeSpec[] = [];
 
-  // Two reachable starter outcrops (Regolith + Ore) outside the Starship blast apron
+  // Two reachable starter outcrops (Regolith + Ore) outside the 1:1 Starship legs
   const starterNodes = getStarterNodesForSeed(worldSeed, resourceSeed);
   for (const starter of starterNodes) {
     const scx = Math.floor(starter.x / CHUNK_SIZE);
@@ -148,8 +148,8 @@ export function generateChunkResourceNodes(
     const x = originX + lx;
     const z = originZ + lz;
 
-    // Keep Starship landing zone & immediate apron clear
-    if (Math.hypot(x, z) < 14.5) continue;
+    // Keep 1:1 Starship landing zone clear
+    if (Math.hypot(x, z) < 16.0) continue;
 
     // Enforce sparse minimum spacing between deposits
     let tooClose = false;

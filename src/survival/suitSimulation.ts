@@ -41,7 +41,9 @@ export interface SuitStepContext {
   inRover?: boolean;
 }
 
-export const LANDER_SUPPLY_RADIUS = 8.4;
+import { STARSHIP_SUPPLY_RADIUS } from '../world/StarshipBase';
+
+export const LANDER_SUPPLY_RADIUS = STARSHIP_SUPPLY_RADIUS;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));

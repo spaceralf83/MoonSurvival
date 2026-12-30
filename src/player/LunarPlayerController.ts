@@ -25,10 +25,10 @@ const JETPACK_RECHARGE_RATE = 22; // % per second when grounded
 const MAX_PITCH = Math.PI * 0.46;
 
 export const DEFAULT_PLAYER_SPAWN = {
-  x: -8.6,
-  z: -8.6,
-  yaw: 0.72,
-  pitch: -0.08,
+  x: -10.5,
+  z: -10.5,
+  yaw: 0.785,
+  pitch: -0.18,
 } as const;
 
 export interface PlayerTelemetry {

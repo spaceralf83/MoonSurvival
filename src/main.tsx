@@ -95,13 +95,6 @@ function handleToggleBuildMode() {
   syncTelemetryNow();
 }
 
-function handleToggleCableMode() {
-  if (!sceneController) return;
-  const next = !gameStore.getState().cableMode;
-  sceneController.setCableMode(next);
-  syncTelemetryNow();
-}
-
 function handleSelectBuildTier(tier: TechTier) {
   if (!sceneController) return;
   sceneController.selectBuildTier(tier);
@@ -242,7 +235,6 @@ if (hudRoot) {
       onToggleRoverHeadlights={handleToggleRoverHeadlights}
       onAdvanceLunarTime={handleAdvanceLunarTime}
       onToggleBuildMode={handleToggleBuildMode}
-      onToggleCableMode={handleToggleCableMode}
       onSelectBuildTier={handleSelectBuildTier}
       onSelectModuleKind={handleSelectModuleKind}
       onTriggerCableAction={handleTriggerCableAction}

@@ -94,10 +94,13 @@ export class LunarRoverController {
     scene: Scene,
     shadowGen: ShadowGenerator | CascadedShadowGenerator | null,
     seed: number = DEFAULT_WORLD_SEED,
+    initialSpawn?: { x: number; z: number; yaw: number },
   ) {
     this.seed = seed;
+    const spawn = initialSpawn ?? DEFAULT_ROVER_SPAWN;
+    this.yaw = spawn.yaw;
 
-    const spawnGroundY = sampleLunarHeight(DEFAULT_ROVER_SPAWN.x, DEFAULT_ROVER_SPAWN.z, seed);
+    const spawnGroundY = sampleLunarHeight(spawn.x, spawn.z, seed);
     const spawnY = spawnGroundY + CLEARANCE_Y + 0.12;
 
     // 1. Dynamic Havok box collider (upright-locked; visualRoot handles realistic terrain pitch/roll)
@@ -106,7 +109,7 @@ export class LunarRoverController {
       { width: CHASSIS_WIDTH, height: CHASSIS_HEIGHT, depth: CHASSIS_LENGTH },
       scene,
     );
-    this.colliderMesh.position.set(DEFAULT_ROVER_SPAWN.x, spawnY, DEFAULT_ROVER_SPAWN.z);
+    this.colliderMesh.position.set(spawn.x, spawnY, spawn.z);
     this.colliderMesh.isVisible = false;
     this.colliderMesh.isPickable = false;
 

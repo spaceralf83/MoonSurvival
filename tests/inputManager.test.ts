@@ -85,4 +85,33 @@ describe('InputManager control mode & mouse look', () => {
       Object.defineProperty(globalThis, 'document', { value: origDocument, configurable: true });
     }
   });
+
+  it('supports build slots 1..7 (including Tier 1 Rover) and no longer binds KeyC to a separate cable toggle', () => {
+    const winHub = createEventHub();
+    const docHub = createEventHub();
+    const canvasHub = createEventHub();
+
+    const fakeCanvas = { ...canvasHub } as unknown as HTMLCanvasElement;
+    const fakeDoc = { ...docHub, pointerLockElement: null };
+
+    const origWindow = globalThis.window;
+    const origDocument = globalThis.document;
+    Object.defineProperty(globalThis, 'window', { value: winHub, configurable: true });
+    Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true });
+
+    try {
+      const input = new InputManager(fakeCanvas);
+
+      winHub.emit('keydown', { code: 'Digit7', preventDefault: () => {} });
+      winHub.emit('keydown', { code: 'KeyC', preventDefault: () => {} });
+      const frame = input.sample(0.016);
+      expect(frame.selectBuildSlot).toBe(6);
+      expect('toggleCableJustPressed' in frame).toBe(false);
+
+      input.dispose();
+    } finally {
+      Object.defineProperty(globalThis, 'window', { value: origWindow, configurable: true });
+      Object.defineProperty(globalThis, 'document', { value: origDocument, configurable: true });
+    }
+  });
 });

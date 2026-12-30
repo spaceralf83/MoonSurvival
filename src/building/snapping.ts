@@ -14,6 +14,9 @@ import {
 const SNAP_CAPTURE_RADIUS = 2.8;
 const MIN_PLAYER_CLEARANCE = 1.65;
 
+/** Maximum horizontal build radius (m) around a placed 3D-Drucker. */
+export const PRINTER_BUILD_RADIUS = 18.0;
+
 export interface PlacementCandidate {
   kind: ModuleKind;
   x: number;
@@ -58,9 +61,25 @@ function worldSocketPosition(
 }
 
 /**
+ * Checks whether a world XZ coordinate lies within direct build proximity of any placed 3D-Drucker.
+ */
+export function isWithinPrinterBuildRadius(
+  x: number,
+  z: number,
+  placedModules: readonly PlacedModuleRecord[],
+): boolean {
+  for (const mod of placedModules) {
+    if (mod.kind === 'printer_3d' && Math.hypot(x - mod.x, z - mod.z) <= PRINTER_BUILD_RADIUS) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Computes ghost placement coordinates for a module in front of the player,
  * applying magnetic port-to-port snapping when close to compatible sockets
- * and validating overlaps, Starship landing zone clearance, and player distance.
+ * and validating 3D-Drucker proximity, overlaps, Starship landing zone clearance, and player distance.
  */
 export function computeBuildPlacement(params: {
   kind: ModuleKind;
@@ -72,6 +91,7 @@ export function computeBuildPlacement(params: {
   placedModules: readonly PlacedModuleRecord[];
   canAfford: boolean;
   tierUnlocked?: boolean;
+  roverAlreadyBuilt?: boolean;
   seed?: number;
 }): PlacementCandidate {
   const {
@@ -84,6 +104,7 @@ export function computeBuildPlacement(params: {
     placedModules,
     canAfford,
     tierUnlocked = true,
+    roverAlreadyBuilt = false,
     seed = DEFAULT_WORLD_SEED,
   } = params;
 
@@ -145,6 +166,21 @@ export function computeBuildPlacement(params: {
   if (!tierUnlocked) {
     valid = false;
     reason = `Tech-Stufe ${def.tier} noch gesperrt`;
+  }
+
+  // Cornerstone rule: 3D-Drucker must be placed first, and all other elements can only be built near it
+  if (valid && kind !== 'printer_3d') {
+    const hasPrinter = placedModules.some((m) => m.kind === 'printer_3d');
+    if (!hasPrinter) {
+      valid = false;
+      reason = 'Zuerst 3D-Drucker platzieren';
+    } else if (kind === 'lunar_rover' && roverAlreadyBuilt) {
+      valid = false;
+      reason = 'Mond-Rover bereits gebaut';
+    } else if (!isWithinPrinterBuildRadius(x, z, placedModules)) {
+      valid = false;
+      reason = `Nur in direkter Nähe des 3D-Druckers baubar (max. ${PRINTER_BUILD_RADIUS} m)`;
+    }
   }
 
   if (valid && !canAfford) {

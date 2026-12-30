@@ -13,10 +13,10 @@ export interface TechTierInfo {
 export const TECH_TIERS: Record<TechTier, TechTierInfo> = {
   1: {
     tier: 1,
-    label: 'Stufe 1: Roboter & Energie',
-    shortLabel: 'Stufe 1 · Roboter',
-    subtitle: 'Energiegewinnung, Akkus, Strommasten & Ladestation für den Optimus-Roboter.',
-    unlockRequirement: 'Von Beginn an verfügbar',
+    label: 'Stufe 1: 3D-Drucker, Energie & Rover',
+    shortLabel: 'Stufe 1 · Basis',
+    subtitle: '3D-Drucker als Grundstein, Stromkabel, Energiegewinnung, Akkus, Ladestation & Mond-Rover.',
+    unlockRequirement: 'Von Beginn an verfügbar (zuerst 3D-Drucker platzieren)',
   },
   2: {
     tier: 2,
@@ -35,11 +35,14 @@ export const TECH_TIERS: Record<TechTier, TechTierInfo> = {
 };
 
 export type ModuleKind =
-  // Tier 1: Robot Survival & Power Infrastructure
+  // Tier 1: Cornerstone 3D Printer, Craftable Cables, Power Infrastructure & Lunar Rover
+  | 'printer_3d'
+  | 'power_cable'
   | 'solar_panel'
   | 'battery_bank'
   | 'power_pylon'
   | 'charging_dock'
+  | 'lunar_rover'
   // Tier 2: Industrial Processing & Factories
   | 'regolith_refinery'
   | 'crafting_station'
@@ -112,10 +115,13 @@ export interface PlacedModuleRecord {
 
 export const MODULE_ORDER: readonly ModuleKind[] = [
   // Tier 1
+  'printer_3d',
+  'power_cable',
   'solar_panel',
   'battery_bank',
   'power_pylon',
   'charging_dock',
+  'lunar_rover',
   // Tier 2
   'regolith_refinery',
   'crafting_station',
@@ -130,20 +136,79 @@ export const MODULE_ORDER: readonly ModuleKind[] = [
 ];
 
 export const MODULES_BY_TIER: Record<TechTier, readonly ModuleKind[]> = {
-  1: ['solar_panel', 'battery_bank', 'power_pylon', 'charging_dock'],
+  1: [
+    'printer_3d',
+    'power_cable',
+    'solar_panel',
+    'battery_bank',
+    'power_pylon',
+    'charging_dock',
+    'lunar_rover',
+  ],
   2: ['regolith_refinery', 'crafting_station', 'ice_extractor'],
   3: ['airlock', 'habitat', 'hab_dome', 'hydroponics_bay', 'o2_generator', 'med_research_lab'],
 };
 
 export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
-  // ── TIER 1: Robot Survival & Power Grid ────────────────────────────────────
+  // ── TIER 1: Cornerstone 3D Printer, Craftable Cables, Power Grid & Rover ───
+  printer_3d: {
+    kind: 'printer_3d',
+    tier: 1,
+    name: '3D-Drucker',
+    shortLabel: '3D-Drucker',
+    hotkey: '1',
+    description:
+      'Grundstein der Mondbasis. Muss zuerst platziert werden – alle weiteren Module, Stromkabel & der Rover können nur in seiner direkten Nähe (18 m) gebaut werden.',
+    size: { x: 2.8, y: 2.7, z: 2.8 },
+    footprintRadius: 1.55,
+    terminalHeight: 2.55,
+    powerGenKw: 0,
+    powerDemandKw: 0,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 2, regolith: 2 },
+  },
+  power_cable: {
+    kind: 'power_cable',
+    tier: 1,
+    name: 'Stromkabel',
+    shortLabel: 'Stromkabel',
+    hotkey: '2',
+    description:
+      'Craftbares Hochspannungskabel zwischen Solar-Arrays, Akkus, Strommasten, Fabriken, Habitaten & Starship (max. 26 m je Segment).',
+    size: { x: 0.4, y: 0.4, z: 0.4 },
+    footprintRadius: 0.3,
+    terminalHeight: 0.4,
+    powerGenKw: 0,
+    powerDemandKw: 0,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 1 },
+  },
   solar_panel: {
     kind: 'solar_panel',
     tier: 1,
     name: 'Solarpaneel-Array',
     shortLabel: 'Solar',
-    hotkey: '1',
-    description: 'Erzeugt +7,0 kW Sonnenenergie. Muss per Stromleitung (C) mit Akkus oder Modulen verbunden werden.',
+    hotkey: '3',
+    description:
+      'Erzeugt +7,0 kW Sonnenenergie. Muss per Stromkabel mit Akkus oder Modulen verbunden werden.',
     size: { x: 3.4, y: 2.4, z: 1.8 },
     footprintRadius: 1.5,
     terminalHeight: 1.45,
@@ -166,8 +231,9 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     tier: 1,
     name: 'Akku-Speicher',
     shortLabel: 'Akku',
-    hotkey: '2',
-    description: 'Speichert 140 kWh für die Mondnacht. Per Stromleitung an Solar-Arrays & Verbraucher anschließen.',
+    hotkey: '4',
+    description:
+      'Speichert 140 kWh für die Mondnacht. Per Stromkabel an Solar-Arrays & Verbraucher anschließen.',
     size: { x: 2.2, y: 1.8, z: 1.6 },
     footprintRadius: 1.25,
     terminalHeight: 1.75,
@@ -190,8 +256,9 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     tier: 1,
     name: 'Strommast',
     shortLabel: 'Mast',
-    hotkey: '3',
-    description: 'Verteiler- & Relais-Mast für Stromleitungen über weite Strecken (bis 26 m je Segment).',
+    hotkey: '5',
+    description:
+      'Verteiler- & Relais-Mast für Stromkabel über weite Strecken (bis 26 m je Segment).',
     size: { x: 1.0, y: 3.2, z: 1.0 },
     footprintRadius: 0.75,
     terminalHeight: 2.95,
@@ -214,8 +281,9 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     tier: 1,
     name: 'Roboter-Ladestation',
     shortLabel: 'Ladepad',
-    hotkey: '4',
-    description: 'Schnelllade- & Diagnose-Dock für den Optimus-Roboter und den Mond-Rover (-1,2 kW).',
+    hotkey: '6',
+    description:
+      'Schnelllade- & Diagnose-Dock für den Optimus-Roboter und den Mond-Rover (-1,2 kW).',
     size: { x: 2.8, y: 2.3, z: 2.8 },
     footprintRadius: 1.55,
     terminalHeight: 2.25,
@@ -232,6 +300,31 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     providesIcePlant: false,
     sockets: [],
     cost: { ore: 2, regolith: 2 },
+  },
+  lunar_rover: {
+    kind: 'lunar_rover',
+    tier: 1,
+    name: 'Mond-Rover',
+    shortLabel: 'Rover',
+    hotkey: '7',
+    description:
+      '4×4 Erkundungs-Rover mit LED-Scheinwerfern, Solar-Ladedach & Tesla-Navigationskarte (Einsteigen mit Taste V).',
+    size: { x: 2.1, y: 1.5, z: 3.1 },
+    footprintRadius: 1.9,
+    terminalHeight: 1.2,
+    powerGenKw: 0,
+    powerDemandKw: 0,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 12, regolith: 10 },
   },
 
   // ── TIER 2: Industry & Factories ───────────────────────────────────────────

@@ -5,6 +5,7 @@ import {
   STARSHIP_TERMINAL_OFFSET,
 } from '../world/StarshipBase';
 import { MODULE_CATALOG, type PlacedModuleRecord, type TechTier } from './baseCatalog';
+import { PRINTER_BUILD_RADIUS } from './snapping';
 
 /** Maximum distance (m) for a single power cable span between two terminals or pylons. */
 export const MAX_CABLE_LENGTH = 26.0;
@@ -61,6 +62,10 @@ export interface BaseSimulationState {
   batteryPercent: number;
   anyPowered: boolean;
   anyOxygenated: boolean;
+  /** True once at least one 3D-Drucker (cornerstone) has been placed. */
+  has3DPrinter: boolean;
+  /** True when the player is within direct build proximity of a placed 3D-Drucker. */
+  near3DPrinter: boolean;
   /** Highest unlocked Tech Tier (1 = Robot/Power, 2 = Factories, 3 = Human Settlers). */
   unlockedTechTier: TechTier;
   /** Total human settler capacity provided by powered & oxygenated Tier 3 habitats. */
@@ -89,6 +94,8 @@ export function createEmptyBaseSimState(): BaseSimulationState {
     batteryPercent: 0,
     anyPowered: false,
     anyOxygenated: false,
+    has3DPrinter: false,
+    near3DPrinter: false,
     unlockedTechTier: 1,
     readySettlerCapacity: 0,
     totalSettlerCapacity: 0,
@@ -277,6 +284,8 @@ export function stepBaseSimulation(params: {
   let readySettlerCapacity = 0;
   let totalSettlerCapacity = 0;
 
+  let has3DPrinter = false;
+  let near3DPrinter = false;
   let hasPoweredSolar = false;
   let hasPoweredBattery = false;
   let hasPoweredTier2Factory = false;
@@ -379,6 +388,12 @@ export function stepBaseSimulation(params: {
       }
 
       const dist = Math.hypot(playerX - mod.x, playerZ - mod.z);
+      if (mod.kind === 'printer_3d') {
+        has3DPrinter = true;
+        if (dist <= PRINTER_BUILD_RADIUS) {
+          near3DPrinter = true;
+        }
+      }
       // Optimus robot only needs live ELECTRICITY (no O2!) to recharge at powered Charging Docks / Batteries / Habitats
       if (def.providesRobotCharging && powered && dist <= BASE_SUPPLY_RADIUS) {
         playerInBaseSupply = true;
@@ -432,6 +447,8 @@ export function stepBaseSimulation(params: {
       totalCapacityAll > 0 ? Math.round((totalBatteryStored / totalCapacityAll) * 100) : 0,
     anyPowered,
     anyOxygenated,
+    has3DPrinter,
+    near3DPrinter,
     unlockedTechTier,
     readySettlerCapacity,
     totalSettlerCapacity,

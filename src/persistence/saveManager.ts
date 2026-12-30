@@ -49,6 +49,8 @@ export interface MoonSaveData {
   lunarCyclePhase: number;
   /** Lunar Rover position, battery, and headlight state persisted in Schema v3+. */
   rover: SavedRoverState;
+  /** True when the player has constructed the Lunar Rover in Tier 1. */
+  roverBuilt?: boolean;
   /** Explored lunar map cell keys ("gx,gz") for the Tesla Rover navigation map. */
   exploredCells?: string[];
 }
@@ -167,6 +169,9 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       }
     : {};
 
+  const roverBuiltField =
+    typeof obj.roverBuilt === 'boolean' ? { roverBuilt: obj.roverBuilt } : {};
+
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     slotId: typeof obj.slotId === 'string' && obj.slotId ? obj.slotId : AUTOSAVE_SLOT_ID,
@@ -209,6 +214,7 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
       battery: clampNum(rawRover.battery, 100, 0, 100),
       headlightsOn: typeof rawRover.headlightsOn === 'boolean' ? rawRover.headlightsOn : true,
     },
+    ...roverBuiltField,
     ...exploredCellsField,
   };
 }

@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   canAffordModule,
   deductModuleCost,
+  MODULE_CATALOG,
   MODULES_BY_TIER,
   refundModuleCost,
   type PlacedModuleRecord,
 } from '../src/building/baseCatalog';
-import { computeBuildPlacement } from '../src/building/snapping';
+import { computeBuildPlacement, PRINTER_BUILD_RADIUS } from '../src/building/snapping';
 import {
   stepBaseSimulation,
   validatePowerCableConnection,
@@ -15,8 +16,106 @@ import {
 import { createDefaultInventory } from '../src/survival/inventory';
 import { STARSHIP_NODE_ID } from '../src/world/StarshipBase';
 
-describe('Modular Base Building, Starship Clearance & Tech Tiers', () => {
+describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Tech Tiers', () => {
+  it('requires 3D-Drucker as the Tier 1 cornerstone and enforces direct build proximity (18 m)', () => {
+    expect(MODULES_BY_TIER[1][0]).toBe('printer_3d');
+
+    // Cannot build any other module before placing a 3D-Drucker
+    const beforePrinter = computeBuildPlacement({
+      kind: 'solar_panel',
+      aimX: 16,
+      aimZ: 10,
+      playerX: 10,
+      playerZ: 10,
+      manualRotationY: 0,
+      placedModules: [],
+      canAfford: true,
+    });
+    expect(beforePrinter.valid).toBe(false);
+    expect(beforePrinter.reason).toContain('3D-Drucker');
+
+    // The 3D-Drucker itself can be placed freely outside the Starship landing zone
+    const placePrinter = computeBuildPlacement({
+      kind: 'printer_3d',
+      aimX: 14,
+      aimZ: 8,
+      playerX: 10,
+      playerZ: 8,
+      manualRotationY: 0,
+      placedModules: [],
+      canAfford: true,
+    });
+    expect(placePrinter.valid).toBe(true);
+
+    const printer: PlacedModuleRecord = {
+      id: 'printer-1',
+      kind: 'printer_3d',
+      x: 14,
+      y: 0,
+      z: 8,
+      rotationY: 0,
+    };
+
+    // Building within PRINTER_BUILD_RADIUS (18 m) succeeds
+    const nearPrinter = computeBuildPlacement({
+      kind: 'solar_panel',
+      aimX: 22,
+      aimZ: 10,
+      playerX: 17,
+      playerZ: 10,
+      manualRotationY: 0,
+      placedModules: [printer],
+      canAfford: true,
+    });
+    expect(nearPrinter.valid).toBe(true);
+
+    // Building outside PRINTER_BUILD_RADIUS is rejected
+    const farFromPrinter = computeBuildPlacement({
+      kind: 'solar_panel',
+      aimX: 14 + PRINTER_BUILD_RADIUS + 5,
+      aimZ: 8,
+      playerX: 14 + PRINTER_BUILD_RADIUS,
+      playerZ: 8,
+      manualRotationY: 0,
+      placedModules: [printer],
+      canAfford: true,
+    });
+    expect(farFromPrinter.valid).toBe(false);
+    expect(farFromPrinter.reason).toContain('3D-Drucker');
+
+    // Base simulation tracks has3DPrinter and near3DPrinter
+    const simNear = stepBaseSimulation({
+      prevStoredEnergy: 0,
+      modules: [printer],
+      cables: [],
+      playerX: 18,
+      playerZ: 10,
+      dtSec: 0.1,
+    });
+    expect(simNear.has3DPrinter).toBe(true);
+    expect(simNear.near3DPrinter).toBe(true);
+
+    const simFar = stepBaseSimulation({
+      prevStoredEnergy: 0,
+      modules: [printer],
+      cables: [],
+      playerX: 60,
+      playerZ: 60,
+      dtSec: 0.1,
+    });
+    expect(simFar.has3DPrinter).toBe(true);
+    expect(simFar.near3DPrinter).toBe(false);
+  });
+
   it('magnetically snaps an Airlock flush onto a Habitat port and protects the Starship landing apron', () => {
+    const printer: PlacedModuleRecord = {
+      id: 'printer-1',
+      kind: 'printer_3d',
+      x: 10,
+      y: 0,
+      z: 10,
+      rotationY: 0,
+    };
     const habitat: PlacedModuleRecord = {
       id: 'hab-1',
       kind: 'habitat',
@@ -33,7 +132,7 @@ describe('Modular Base Building, Starship Clearance & Tech Tiers', () => {
       playerX: 10,
       playerZ: 10,
       manualRotationY: 0.7,
-      placedModules: [habitat],
+      placedModules: [printer, habitat],
       canAfford: true,
     });
 
@@ -44,7 +143,7 @@ describe('Modular Base Building, Starship Clearance & Tech Tiers', () => {
 
     // Aiming directly on top of the landed SpaceX Starship (0, 0) must be rejected
     const onStarship = computeBuildPlacement({
-      kind: 'solar_panel',
+      kind: 'printer_3d',
       aimX: 1.5,
       aimZ: 1.5,
       playerX: -10,
@@ -57,11 +156,14 @@ describe('Modular Base Building, Starship Clearance & Tech Tiers', () => {
     expect(onStarship.reason).toContain('Starship');
   });
 
-  it('deducts and refunds 100% of module resource costs and organizes modules into 3 Tech Tiers', () => {
+  it('includes craftable power_cable and high-cost lunar_rover in Tier 1, and deducts/refunds 100% of resource costs', () => {
+    expect(MODULES_BY_TIER[1]).toContain('printer_3d');
+    expect(MODULES_BY_TIER[1]).toContain('power_cable');
     expect(MODULES_BY_TIER[1]).toContain('solar_panel');
     expect(MODULES_BY_TIER[1]).toContain('battery_bank');
     expect(MODULES_BY_TIER[1]).toContain('power_pylon');
     expect(MODULES_BY_TIER[1]).toContain('charging_dock');
+    expect(MODULES_BY_TIER[1]).toContain('lunar_rover');
     expect(MODULES_BY_TIER[2]).toContain('regolith_refinery');
     expect(MODULES_BY_TIER[2]).toContain('crafting_station');
     expect(MODULES_BY_TIER[2]).toContain('ice_extractor');
@@ -70,8 +172,42 @@ describe('Modular Base Building, Starship Clearance & Tech Tiers', () => {
     expect(MODULES_BY_TIER[3]).toContain('hydroponics_bay');
     expect(MODULES_BY_TIER[3]).toContain('med_research_lab');
 
+    // Rover in Tier 1 has a relatively high resource cost compared to standard Tier 1 modules
+    const roverCost = MODULE_CATALOG.lunar_rover.cost;
+    expect(roverCost.ore ?? 0).toBeGreaterThanOrEqual(10);
+    expect(roverCost.regolith ?? 0).toBeGreaterThanOrEqual(8);
+
+    // Duplicate rover placement is prevented once already built
+    const printer: PlacedModuleRecord = {
+      id: 'printer-1',
+      kind: 'printer_3d',
+      x: 15,
+      y: 0,
+      z: 10,
+      rotationY: 0,
+    };
+    const duplicateRover = computeBuildPlacement({
+      kind: 'lunar_rover',
+      aimX: 20,
+      aimZ: 10,
+      playerX: 14,
+      playerZ: 10,
+      manualRotationY: 0,
+      placedModules: [printer],
+      canAfford: true,
+      roverAlreadyBuilt: true,
+    });
+    expect(duplicateRover.valid).toBe(false);
+    expect(duplicateRover.reason).toContain('bereits gebaut');
+
     const start = createDefaultInventory();
-    expect(canAffordModule(start, 'solar_panel')).toBe(true);
+    expect(canAffordModule(start, 'printer_3d')).toBe(true);
+    expect(canAffordModule(start, 'power_cable')).toBe(true);
+    expect(canAffordModule(start, 'lunar_rover')).toBe(false);
+
+    const afterCable = deductModuleCost(start, 'power_cable')!;
+    expect(afterCable.ore).toBe(start.ore - 1);
+    expect(refundModuleCost(afterCable, 'power_cable')).toEqual(start);
 
     const afterBuild = deductModuleCost(start, 'solar_panel')!;
     expect(afterBuild.ore).toBe(start.ore - 2);

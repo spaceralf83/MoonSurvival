@@ -25,13 +25,11 @@ export interface InputFrame {
   toggleInventoryJustPressed: boolean;
   /** Edge-triggered Build Mode toggle (B). */
   toggleBuildJustPressed: boolean;
-  /** Edge-triggered Power Cable wiring mode toggle (C). */
-  toggleCableJustPressed: boolean;
   /** Edge-triggered ghost rotation by 45° (R). */
   rotateBuildJustPressed: boolean;
   /** Edge-triggered dismantle aimed module (X). */
   dismantleJustPressed: boolean;
-  /** Module hotbar slot pressed this frame (0..5 for keys 1..6), or null. */
+  /** Module hotbar slot pressed this frame (0..8 for keys 1..9), or null. */
   selectBuildSlot: number | null;
   /** Edge-triggered Lunar Rover board/exit toggle (V). */
   toggleVehicleJustPressed: boolean;
@@ -81,7 +79,6 @@ export class InputManager {
   private lampQueued = false;
   private inventoryQueued = false;
   private buildQueued = false;
-  private cableQueued = false;
   private rotateQueued = false;
   private dismantleQueued = false;
   private primaryClickQueued = false;
@@ -129,9 +126,6 @@ export class InputManager {
     if (code === 'KeyB' && !this.keys.has('KeyB')) {
       this.buildQueued = true;
     }
-    if (code === 'KeyC' && !this.keys.has('KeyC')) {
-      this.cableQueued = true;
-    }
     if (code === 'KeyR' && !this.keys.has('KeyR')) {
       this.rotateQueued = true;
     }
@@ -143,7 +137,7 @@ export class InputManager {
     }
     if (code.startsWith('Digit') && code.length === 6) {
       const idx = Number(code[5]) - 1;
-      if (idx >= 0 && idx <= 5) {
+      if (idx >= 0 && idx <= 8) {
         this.buildSlotQueued = idx;
       }
     }
@@ -425,7 +419,6 @@ export class InputManager {
       toggleLampJustPressed: this.lampQueued,
       toggleInventoryJustPressed: this.inventoryQueued,
       toggleBuildJustPressed: this.buildQueued,
-      toggleCableJustPressed: this.cableQueued,
       rotateBuildJustPressed: this.rotateQueued,
       dismantleJustPressed: this.dismantleQueued,
       selectBuildSlot: this.buildSlotQueued,
@@ -438,7 +431,6 @@ export class InputManager {
     this.lampQueued = false;
     this.inventoryQueued = false;
     this.buildQueued = false;
-    this.cableQueued = false;
     this.rotateQueued = false;
     this.dismantleQueued = false;
     this.primaryClickQueued = false;

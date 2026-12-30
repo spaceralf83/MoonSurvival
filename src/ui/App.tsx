@@ -15,7 +15,6 @@ interface AppProps {
   onToggleRoverHeadlights: () => void;
   onAdvanceLunarTime: (phaseDelta: number) => void;
   onToggleBuildMode: () => void;
-  onToggleCableMode: () => void;
   onSelectBuildTier: (tier: TechTier) => void;
   onSelectModuleKind: (kind: ModuleKind) => void;
   onTriggerCableAction: () => void;
@@ -45,7 +44,6 @@ export function App({
   onToggleRoverHeadlights,
   onAdvanceLunarTime,
   onToggleBuildMode,
-  onToggleCableMode,
   onSelectBuildTier,
   onSelectModuleKind,
   onTriggerCableAction,
@@ -117,14 +115,12 @@ export function App({
         onToggleRover={onToggleRover}
         onToggleRoverHeadlights={onToggleRoverHeadlights}
         onToggleBuildMode={onToggleBuildMode}
-        onToggleCableMode={onToggleCableMode}
         onToggleInspector={onToggleInspector}
         onPermadeathRestart={onPermadeathRestart}
       />
       <BuildBar
         onSelectTier={onSelectBuildTier}
         onSelectModule={onSelectModuleKind}
-        onToggleCableMode={onToggleCableMode}
         onTriggerCableAction={onTriggerCableAction}
         onDisconnectCables={onDisconnectCables}
         onCancelCable={onCancelCable}

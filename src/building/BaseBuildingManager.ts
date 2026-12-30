@@ -21,6 +21,7 @@ import {
   computeBuildPlacement,
   findTargetedPlacedModule,
   findTargetedPowerNode,
+  PRINTER_BUILD_RADIUS,
   type PlacementCandidate,
   type TargetedPowerNode,
 } from './snapping';
@@ -62,9 +63,9 @@ function buildCatenaryPath(start: Vector3, end: Vector3, segments = 12): Vector3
 
 /**
  * Manages 3D lunar base construction & explicit power cable infrastructure:
- * - Multi-part procedural PBR meshes for all 13 Tech Tier 1–3 modules
+ * - Multi-part procedural PBR meshes for all Tech Tier 1–3 modules (including 3D-Drucker & Rover ghost)
  * - Per-module live power status beacons & power terminal insulator rings
- * - Translucent snapping ghost preview + Static Havok Physics V2 colliders
+ * - Translucent snapping ghost preview + 3D-Drucker build-zone rings + Static Havok Physics V2 colliders
  * - Player-drawn sagging catenary 3D power cables + live wiring preview cable
  */
 export class BaseBuildingManager {
@@ -97,6 +98,7 @@ export class BaseBuildingManager {
   private ghostKind: ModuleKind | null = null;
   private ghostMeshes: Mesh[] = [];
   private conduitMeshes: Mesh[] = [];
+  private printerRangeRings: Mesh[] = [];
   private previewCableMesh: Mesh | null = null;
   private moduleCounter = 1;
   private cableCounter = 1;
@@ -213,7 +215,154 @@ export class BaseBuildingManager {
       return mesh;
     };
 
-    if (kind === 'solar_panel') {
+    if (kind === 'printer_3d') {
+      // Heavy lunar regolith-sintering 3D-Drucker gantry
+      const bed = MeshBuilder.CreateBox(
+        `${namePrefix}_bed`,
+        { width: 2.75, height: 0.24, depth: 2.75 },
+        this.scene,
+      );
+      bed.position.y = 0.12;
+      attach(bed, this.hullDarkMat);
+
+      const printPlate = MeshBuilder.CreateBox(
+        `${namePrefix}_plate`,
+        { width: 2.1, height: 0.08, depth: 2.1 },
+        this.scene,
+      );
+      printPlate.position.y = 0.28;
+      attach(printPlate, this.hullWhiteMat);
+
+      // 4 vertical gantry columns
+      for (const sx of [-1.2, 1.2]) {
+        for (const sz of [-1.2, 1.2]) {
+          const post = MeshBuilder.CreateBox(
+            `${namePrefix}_post_${sx}_${sz}`,
+            { width: 0.18, height: 2.35, depth: 0.18 },
+            this.scene,
+          );
+          post.position.set(sx, 1.35, sz);
+          attach(post, this.hullDarkMat);
+        }
+      }
+
+      // Top perimeter frame rails
+      for (const sz of [-1.2, 1.2]) {
+        const railX = MeshBuilder.CreateBox(
+          `${namePrefix}_railX_${sz}`,
+          { width: 2.58, height: 0.16, depth: 0.18 },
+          this.scene,
+        );
+        railX.position.set(0, 2.48, sz);
+        attach(railX, this.hullWhiteMat);
+      }
+      for (const sx of [-1.2, 1.2]) {
+        const railZ = MeshBuilder.CreateBox(
+          `${namePrefix}_railZ_${sx}`,
+          { width: 0.18, height: 0.16, depth: 2.58 },
+          this.scene,
+        );
+        railZ.position.set(sx, 2.48, 0);
+        attach(railZ, this.hullWhiteMat);
+      }
+
+      // Movable X-bridge & laser sintering extruder head
+      const bridge = MeshBuilder.CreateBox(
+        `${namePrefix}_bridge`,
+        { width: 2.38, height: 0.16, depth: 0.28 },
+        this.scene,
+      );
+      bridge.position.set(0, 1.95, 0.15);
+      attach(bridge, this.copperAccentMat);
+
+      const head = MeshBuilder.CreateBox(
+        `${namePrefix}_head`,
+        { width: 0.44, height: 0.48, depth: 0.44 },
+        this.scene,
+      );
+      head.position.set(0, 1.72, 0.15);
+      attach(head, this.hullDarkMat);
+
+      const nozzle = MeshBuilder.CreateCylinder(
+        `${namePrefix}_nozzle`,
+        { diameterTop: 0.22, diameterBottom: 0.06, height: 0.34, tessellation: 10 },
+        this.scene,
+      );
+      nozzle.position.set(0, 1.32, 0.15);
+      attach(nozzle, this.amberGlowMat);
+
+      // Laser sintering beam glow to build plate
+      const beam = MeshBuilder.CreateCylinder(
+        `${namePrefix}_beam`,
+        { diameterTop: 0.04, diameterBottom: 0.14, height: 0.85, tessellation: 8 },
+        this.scene,
+      );
+      beam.position.set(0, 0.75, 0.15);
+      attach(beam, this.cyanGlowMat);
+
+      // Side Regolith material hopper
+      const hopper = MeshBuilder.CreateCylinder(
+        `${namePrefix}_hopper`,
+        { diameterTop: 0.62, diameterBottom: 0.34, height: 1.15, tessellation: 10 },
+        this.scene,
+      );
+      hopper.position.set(-1.05, 1.05, -0.75);
+      attach(hopper, this.copperAccentMat);
+    } else if (kind === 'lunar_rover') {
+      // 4x4 Lunar Rover silhouette (used for translucent build ghost)
+      const deck = MeshBuilder.CreateBox(
+        `${namePrefix}_deck`,
+        { width: 1.5, height: 0.32, depth: 2.7 },
+        this.scene,
+      );
+      deck.position.y = 0.62;
+      attach(deck, this.hullDarkMat);
+
+      const hood = MeshBuilder.CreateBox(
+        `${namePrefix}_hood`,
+        { width: 1.36, height: 0.36, depth: 0.86 },
+        this.scene,
+      );
+      hood.position.set(0, 0.86, 0.92);
+      attach(hood, this.hullWhiteMat);
+
+      const rearBay = MeshBuilder.CreateBox(
+        `${namePrefix}_rearBay`,
+        { width: 1.34, height: 0.48, depth: 0.96 },
+        this.scene,
+      );
+      rearBay.position.set(0, 0.92, -0.78);
+      attach(rearBay, this.copperAccentMat);
+
+      const cage = MeshBuilder.CreateBox(
+        `${namePrefix}_cage`,
+        { width: 1.32, height: 0.08, depth: 0.95 },
+        this.scene,
+      );
+      cage.position.set(0, 1.55, 0.08);
+      attach(cage, this.hullWhiteMat);
+
+      for (const sx of [-0.94, 0.94]) {
+        for (const sz of [-0.95, 0.95]) {
+          const wheel = MeshBuilder.CreateCylinder(
+            `${namePrefix}_wheel_${sx}_${sz}`,
+            { diameter: 0.88, height: 0.36, tessellation: 12 },
+            this.scene,
+          );
+          wheel.rotation.z = Math.PI / 2;
+          wheel.position.set(sx, 0.44, sz);
+          attach(wheel, this.hullDarkMat);
+        }
+      }
+    } else if (kind === 'power_cable') {
+      const spool = MeshBuilder.CreateCylinder(
+        `${namePrefix}_spool`,
+        { diameter: 0.45, height: 0.35, tessellation: 10 },
+        this.scene,
+      );
+      spool.position.y = 0.18;
+      attach(spool, this.copperAccentMat);
+    } else if (kind === 'solar_panel') {
       const pedestal = MeshBuilder.CreateCylinder(
         `${namePrefix}_ped`,
         { diameterTop: 0.26, diameterBottom: 0.82, height: 1.5, tessellation: 8 },
@@ -702,6 +851,7 @@ export class BaseBuildingManager {
     manualRotationY: number;
     canAfford: boolean;
     tierUnlocked: boolean;
+    roverAlreadyBuilt?: boolean;
   }): PlacementCandidate | null {
     if (!params.active) {
       this.hideGhost();
@@ -727,6 +877,7 @@ export class BaseBuildingManager {
       placedModules: this.getRecords(),
       canAfford: params.canAfford,
       tierUnlocked: params.tierUnlocked,
+      roverAlreadyBuilt: params.roverAlreadyBuilt,
       seed: this.seed,
     });
 
@@ -934,9 +1085,13 @@ export class BaseBuildingManager {
 
     const poweredSet = new Set(poweredModuleIds);
     for (const [id, visual] of this.built.entries()) {
-      visual.statusBeacon.material = poweredSet.has(id)
-        ? this.emeraldGlowMat
-        : this.unpoweredRedMat;
+      if (visual.record.kind === 'printer_3d') {
+        visual.statusBeacon.material = this.cyanGlowMat;
+      } else {
+        visual.statusBeacon.material = poweredSet.has(id)
+          ? this.emeraldGlowMat
+          : this.unpoweredRedMat;
+      }
     }
 
     for (let i = 0; i < links.length; i++) {
@@ -956,6 +1111,44 @@ export class BaseBuildingManager {
       cableMesh.isPickable = false;
       cableMesh.freezeWorldMatrix();
       this.conduitMeshes.push(cableMesh);
+    }
+  }
+
+  private lastPrinterRingKey = '';
+
+  /**
+   * Displays subtle translucent ground rings showing the 18 m build radius around placed 3D-Drucker units.
+   */
+  public setPrinterRangeVisible(visible: boolean): void {
+    const printers = visible
+      ? Array.from(this.built.values())
+          .filter((v) => v.record.kind === 'printer_3d')
+          .map((v) => v.record)
+      : [];
+    const key = printers.map((p) => p.id).join(',');
+    if (key === this.lastPrinterRingKey) return;
+    this.lastPrinterRingKey = key;
+
+    for (const ring of this.printerRangeRings) {
+      ring.dispose();
+    }
+    this.printerRangeRings = [];
+
+    for (const p of printers) {
+      const ring = MeshBuilder.CreateTorus(
+        `printerRange_${p.id}`,
+        {
+          diameter: PRINTER_BUILD_RADIUS * 2,
+          thickness: 0.14,
+          tessellation: 48,
+        },
+        this.scene,
+      );
+      ring.position.set(p.x, p.y + 0.22, p.z);
+      ring.material = this.ghostValidMat;
+      ring.isPickable = false;
+      ring.freezeWorldMatrix();
+      this.printerRangeRings.push(ring);
     }
   }
 
@@ -985,6 +1178,7 @@ export class BaseBuildingManager {
   public dispose(): void {
     this.hideGhost();
     this.hideCablePreview();
+    this.setPrinterRangeVisible(false);
     for (const pipe of this.conduitMeshes) pipe.dispose();
     this.conduitMeshes = [];
     for (const id of Array.from(this.built.keys())) {

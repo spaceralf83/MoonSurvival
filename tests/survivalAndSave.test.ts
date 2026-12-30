@@ -197,6 +197,7 @@ describe('.moonsave Schema v4 Compression & Backward Compatibility', () => {
         battery: 79.5,
         headlightsOn: true,
       },
+      roverBuilt: true,
     };
 
     const compressed = encodeMoonSave(snapshot);

@@ -8,7 +8,6 @@ interface HudOverlayProps {
   onToggleRover: () => void;
   onToggleRoverHeadlights: () => void;
   onToggleBuildMode: () => void;
-  onToggleCableMode: () => void;
   onToggleInspector: () => void;
   onPermadeathRestart: () => void;
 }
@@ -113,7 +112,6 @@ export function HudOverlay({
   onToggleRover,
   onToggleRoverHeadlights,
   onToggleBuildMode,
-  onToggleCableMode,
   onToggleInspector,
   onPermadeathRestart,
 }: HudOverlayProps) {
@@ -138,6 +136,7 @@ export function HudOverlay({
   const cableValidation = useStore((s) => s.cableValidation);
   const lunarCycle = useStore((s) => s.lunarCycle);
   const rover = useStore((s) => s.rover);
+  const roverBuilt = useStore((s) => s.roverBuilt);
   const inRover = useStore((s) => s.inRover);
   const nearRover = useStore((s) => s.nearRover);
   const playTimeSec = useStore((s) => s.playTimeSec);
@@ -463,7 +462,9 @@ export function HudOverlay({
                         ? '● FABRIK'
                         : base.nearIcePlant
                           ? '● EISWERK'
-                          : 'KABEL [C]'}
+                          : base.near3DPrinter
+                            ? '● 3D-DRUCKER'
+                            : 'BAUEN [B]'}
                   </span>
                 )}
               </div>
@@ -518,35 +519,19 @@ export function HudOverlay({
           )}
 
           {!inRover && (
-            <>
-              <button
-                type="button"
-                onClick={onToggleBuildMode}
-                aria-pressed={buildMode && !cableMode}
-                class={`min-h-[38px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold tracking-wider uppercase transition active:scale-95 cursor-pointer ${
-                  buildMode && !cableMode
-                    ? 'border-white bg-white text-black'
-                    : 'spx-panel text-zinc-200 hover:border-white/40 hover:text-white'
-                }`}
-                title="Tech-Baumenü umschalten (Taste B)"
-              >
-                Bauen {buildMode && !cableMode ? '●' : '[B]'}
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleCableMode}
-                aria-pressed={cableMode}
-                class={`min-h-[38px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold tracking-wider uppercase transition active:scale-95 cursor-pointer ${
-                  cableMode
-                    ? 'border-blue-500 bg-blue-500 text-white'
-                    : 'spx-panel text-zinc-200 hover:border-white/40 hover:text-white'
-                }`}
-                title="Stromleitungen ziehen (Taste C)"
-              >
-                ⚡ Kabel {cableMode ? '●' : '[C]'}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onToggleBuildMode}
+              aria-pressed={buildMode || cableMode}
+              class={`min-h-[38px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold tracking-wider uppercase transition active:scale-95 cursor-pointer ${
+                buildMode || cableMode
+                  ? 'border-white bg-white text-black'
+                  : 'spx-panel text-zinc-200 hover:border-white/40 hover:text-white'
+              }`}
+              title="Tech-Baumenü umschalten (Taste B)"
+            >
+              Bauen {buildMode || cableMode ? '●' : '[B]'}
+            </button>
           )}
 
           <button
@@ -743,8 +728,8 @@ export function HudOverlay({
               {inRover
                 ? 'WASD: Fahren · SHIFT: Boost · SPACE: Bremse · F: Licht · V: Aussteigen'
                 : pointerLocked
-                  ? 'WASD: Gehen · SHIFT: Sprint · LMB/E: Bohrer · B: Bauen · C: Kabel · V: Rover · I: Fracht'
-                  : 'KLICK: Maus-Steuerung · WASD: Bewegen · E: Bohren · B: Bauen · C: Kabel · V: Rover · I: Fracht'}
+                  ? `WASD: Gehen · SHIFT: Sprint · LMB/E: Bohrer · B: Bauen${roverBuilt ? ' · V: Rover' : ''} · I: Fracht`
+                  : `KLICK: Maus-Steuerung · WASD: Bewegen · E: Bohren · B: Bauen${roverBuilt ? ' · V: Rover' : ''} · I: Fracht`}
             </div>
           )}
         </div>

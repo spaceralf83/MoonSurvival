@@ -12,7 +12,6 @@ import { useStore } from '../state/useStore';
 interface BuildBarProps {
   onSelectTier: (tier: TechTier) => void;
   onSelectModule: (kind: ModuleKind) => void;
-  onToggleCableMode: () => void;
   onTriggerCableAction: () => void;
   onDisconnectCables: () => void;
   onCancelCable: () => void;
@@ -27,7 +26,6 @@ const TIER_LIST: readonly TechTier[] = [1, 2, 3];
 export function BuildBar({
   onSelectTier,
   onSelectModule,
-  onToggleCableMode,
   onTriggerCableAction,
   onDisconnectCables,
   onCancelCable,
@@ -41,7 +39,10 @@ export function BuildBar({
   const cableMode = useStore((s) => s.cableMode);
   const selectedTier = useStore((s) => s.selectedBuildTier);
   const selectedKind = useStore((s) => s.selectedModuleKind);
-  const unlockedTier = useStore((s) => s.base.unlockedTechTier);
+  const base = useStore((s) => s.base);
+  const unlockedTier = base.unlockedTechTier;
+  const has3DPrinter = base.has3DPrinter;
+  const roverBuilt = useStore((s) => s.roverBuilt);
   const preview = useStore((s) => s.buildPreview);
   const targetedModule = useStore((s) => s.targetedModule);
   const cableStartNodeId = useStore((s) => s.cableStartNodeId);
@@ -60,6 +61,7 @@ export function BuildBar({
   const tierLocked = selectedTier > unlockedTier;
   const tierInfo = TECH_TIERS[selectedTier];
   const tierModules = MODULES_BY_TIER[selectedTier];
+  const canAffordCable = canAffordModule(inventory, 'power_cable');
 
   return (
     <div class="safe-area-hud fixed bottom-2 left-0 right-0 z-25 flex flex-col items-center gap-1.5 pointer-events-none px-2">
@@ -67,10 +69,14 @@ export function BuildBar({
       {cableMode ? (
         <div class="spx-panel-solid pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-lg border-blue-500/50 px-3.5 py-2 text-xs">
           <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-400">
-            ⚡ POWER GRID WIRING
+            ⚡ STROMKABEL (1 ERZ)
           </span>
           <span class="text-white/15">|</span>
-          {cableStartNodeId ? (
+          {!has3DPrinter ? (
+            <span class="text-[11px] text-amber-300">Zuerst 3D-Drucker platzieren</span>
+          ) : !canAffordCable && !cableValidation?.alreadyConnected ? (
+            <span class="text-[11px] text-red-400">Ressourcen fehlen (1 Erz)</span>
+          ) : cableStartNodeId ? (
             <span class="text-[11px] text-zinc-200 spx-num">
               START <strong class="text-white">{cableStartNodeName}</strong> →{' '}
               {targetedPowerNode && targetedPowerNode.id !== cableStartNodeId
@@ -88,10 +94,10 @@ export function BuildBar({
           <div class="flex items-center gap-1.5 ml-1">
             <button
               type="button"
-              disabled={!targetedPowerNode}
+              disabled={!targetedPowerNode || !has3DPrinter}
               onClick={onTriggerCableAction}
               class={`min-h-[30px] rounded-md px-3 text-[10px] font-semibold uppercase tracking-wider transition ${
-                targetedPowerNode
+                targetedPowerNode && has3DPrinter
                   ? 'bg-blue-500 text-white hover:bg-blue-400 cursor-pointer'
                   : 'bg-white/5 text-zinc-600 cursor-not-allowed'
               }`}
@@ -128,7 +134,7 @@ export function BuildBar({
               type="button"
               onClick={onClose}
               class="min-h-[30px] rounded-md border border-white/15 bg-white/5 px-2 text-xs text-zinc-400 hover:border-white/40 hover:text-white cursor-pointer"
-              title="Beenden (Taste B / C)"
+              title="Baumodus beenden (Taste B)"
             >
               ✕
             </button>
@@ -195,12 +201,12 @@ export function BuildBar({
         </div>
       )}
 
-      {/* Tesla-style Segmented Tech Tier Selector + Power Cable Mode */}
+      {/* Tesla-style Segmented Tech Tier Selector */}
       <div class="spx-panel-solid pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-lg p-1">
         {TIER_LIST.map((tier) => {
           const info = TECH_TIERS[tier];
           const locked = tier > unlockedTier;
-          const active = !cableMode && selectedTier === tier;
+          const active = selectedTier === tier;
           return (
             <button
               key={tier}
@@ -220,94 +226,101 @@ export function BuildBar({
             </button>
           );
         })}
-
-        <div class="h-4 w-px bg-white/12 mx-1" />
-
-        <button
-          type="button"
-          onClick={onToggleCableMode}
-          class={`min-h-[30px] rounded-md px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
-            cableMode
-              ? 'bg-blue-500 text-white'
-              : 'text-blue-400 hover:bg-blue-500/15 hover:text-blue-300'
-          }`}
-          title="Stromleitungen zwischen Solar-Arrays, Akkus, Fabriken & Habitaten ziehen (Taste C)"
-        >
-          ⚡ Stromleitung [C]
-        </button>
       </div>
 
-      {/* Tier Unlock Banner OR Module Selection Cards */}
-      {!cableMode && (
-        <div class="spx-panel-solid pointer-events-auto flex max-w-full flex-col items-center gap-1.5 rounded-xl p-2">
-          {tierLocked && (
-            <div class="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-300">
-              🔒 <strong>{tierInfo.label} gesperrt:</strong> {tierInfo.unlockRequirement}
-            </div>
-          )}
-
-          <div class="flex max-w-full items-stretch gap-1.5 overflow-x-auto">
-            {tierModules.map((kind) => {
-              const def = MODULE_CATALOG[kind];
-              const selected = selectedKind === kind;
-              const affordable = canAffordModule(inventory, kind);
-              const costText = Object.entries(def.cost)
-                .map(([id, qty]) => `${qty} ${ITEM_CATALOG[id as ItemId].shortLabel}`)
-                .join(' · ');
-
-              const specBadge =
-                def.powerGenKw > 0
-                  ? `+${def.powerGenKw} kW`
-                  : def.batteryCapacity >= 50
-                    ? `${def.batteryCapacity} kWh`
-                    : def.settlerCapacity > 0
-                      ? `${def.settlerCapacity} Siedler`
-                      : def.o2GenRate > 0
-                        ? `+${def.o2GenRate} O₂/s`
-                        : def.powerDemandKw > 0
-                          ? `-${def.powerDemandKw} kW`
-                          : 'Relais 26m';
-
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => onSelectModule(kind)}
-                  class={`flex min-w-[122px] flex-col justify-between rounded-lg border px-3 py-2 text-left transition cursor-pointer ${
-                    tierLocked
-                      ? 'border-white/5 bg-white/[0.02] text-zinc-600 opacity-70'
-                      : selected
-                        ? 'border-white bg-white/12 text-white'
-                        : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/30 hover:text-white'
-                  }`}
-                  title={def.description}
-                >
-                  <div class="flex items-center justify-between gap-1.5">
-                    <span class="text-xs font-semibold truncate">{def.shortLabel}</span>
-                    <span class="spx-num rounded border border-white/15 px-1 py-0.5 text-[9px] text-zinc-400">
-                      {def.hotkey}
-                    </span>
-                  </div>
-                  <div class="mt-1 spx-num text-[10px] font-medium uppercase tracking-wider text-zinc-300">
-                    {specBadge}
-                  </div>
-                  <div
-                    class={`mt-1 spx-num text-[10px] leading-tight ${
-                      tierLocked
-                        ? 'text-zinc-600'
-                        : affordable
-                          ? 'text-emerald-400'
-                          : 'text-red-400'
-                    }`}
-                  >
-                    {costText}
-                  </div>
-                </button>
-              );
-            })}
+      {/* Tier Unlock / Cornerstone Banner & Module Selection Cards */}
+      <div class="spx-panel-solid pointer-events-auto flex max-w-full flex-col items-center gap-1.5 rounded-xl p-2">
+        {!has3DPrinter && selectedTier === 1 && (
+          <div class="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-3 py-1 text-[11px] text-cyan-200">
+            <strong>Grundstein:</strong> Platziere zuerst den <strong>3D-Drucker [1]</strong> — alle
+            weiteren Elemente, Stromkabel &amp; der Rover können nur in seiner direkten Nähe (18 m)
+            gebaut werden.
           </div>
+        )}
+
+        {tierLocked && (
+          <div class="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-300">
+            🔒 <strong>{tierInfo.label} gesperrt:</strong> {tierInfo.unlockRequirement}
+          </div>
+        )}
+
+        <div class="flex max-w-full items-stretch gap-1.5 overflow-x-auto">
+          {tierModules.map((kind) => {
+            const def = MODULE_CATALOG[kind];
+            const selected = selectedKind === kind;
+            const affordable = canAffordModule(inventory, kind);
+            const needsPrinterFirst = !has3DPrinter && kind !== 'printer_3d';
+            const roverDone = kind === 'lunar_rover' && roverBuilt;
+            const cardDimmed = tierLocked || needsPrinterFirst || roverDone;
+            const costText = Object.entries(def.cost)
+              .map(([id, qty]) => `${qty} ${ITEM_CATALOG[id as ItemId].shortLabel}`)
+              .join(' · ');
+
+            const specBadge =
+              kind === 'printer_3d'
+                ? 'Grundstein · 18m'
+                : kind === 'power_cable'
+                  ? '⚡ Kabel · 26m'
+                  : kind === 'lunar_rover'
+                    ? roverBuilt
+                      ? 'Bereits gebaut'
+                      : '4×4 Rover'
+                    : def.powerGenKw > 0
+                      ? `+${def.powerGenKw} kW`
+                      : def.batteryCapacity >= 50
+                        ? `${def.batteryCapacity} kWh`
+                        : def.settlerCapacity > 0
+                          ? `${def.settlerCapacity} Siedler`
+                          : def.o2GenRate > 0
+                            ? `+${def.o2GenRate} O₂/s`
+                            : def.powerDemandKw > 0
+                              ? `-${def.powerDemandKw} kW`
+                              : 'Relais 26m';
+
+            return (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => onSelectModule(kind)}
+                class={`flex min-w-[118px] flex-col justify-between rounded-lg border px-3 py-2 text-left transition cursor-pointer ${
+                  cardDimmed
+                    ? 'border-white/5 bg-white/[0.02] text-zinc-600 opacity-70'
+                    : selected
+                      ? kind === 'power_cable'
+                        ? 'border-blue-400 bg-blue-500/20 text-white'
+                        : 'border-white bg-white/12 text-white'
+                      : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/30 hover:text-white'
+                }`}
+                title={def.description}
+              >
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-xs font-semibold truncate">
+                    {needsPrinterFirst ? '🔒 ' : ''}
+                    {def.shortLabel}
+                  </span>
+                  <span class="spx-num rounded border border-white/15 px-1 py-0.5 text-[9px] text-zinc-400">
+                    {def.hotkey}
+                  </span>
+                </div>
+                <div class="mt-1 spx-num text-[10px] font-medium uppercase tracking-wider text-zinc-300">
+                  {specBadge}
+                </div>
+                <div
+                  class={`mt-1 spx-num text-[10px] leading-tight ${
+                    cardDimmed
+                      ? 'text-zinc-600'
+                      : affordable
+                        ? 'text-emerald-400'
+                        : 'text-red-400'
+                  }`}
+                >
+                  {costText}
+                </div>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
     </div>
   );
 }

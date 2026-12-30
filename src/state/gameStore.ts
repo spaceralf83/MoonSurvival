@@ -65,6 +65,7 @@ export interface TelemetrySnapshot {
   cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
+  roverBuilt?: boolean;
   inRover: boolean;
   nearRover: boolean;
   playTimeSec?: number;
@@ -108,6 +109,7 @@ export interface GameHudState {
   cableValidation: CableValidationResult | null;
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
+  roverBuilt: boolean;
   inRover: boolean;
   nearRover: boolean;
   playTimeSec: number;
@@ -266,7 +268,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     buildMode: false,
     cableMode: false,
     selectedBuildTier: 1,
-    selectedModuleKind: 'solar_panel',
+    selectedModuleKind: 'printer_3d',
     buildPreview: null,
     targetedModule: null,
     cableStartNodeId: null,
@@ -275,6 +277,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     cableValidation: null,
     lunarCycle: evaluateLunarCycle(INITIAL_LUNAR_CYCLE_PHASE),
     rover: DEFAULT_ROVER_TELEMETRY,
+    roverBuilt: false,
     inRover: false,
     nearRover: false,
     playTimeSec: 0,
@@ -334,6 +337,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         cableValidation: snapshot.cableValidation,
         lunarCycle: snapshot.lunarCycle,
         rover: snapshot.rover,
+        roverBuilt: snapshot.roverBuilt ?? prev.roverBuilt,
         inRover: snapshot.inRover,
         nearRover: snapshot.nearRover,
         playTimeSec: snapshot.playTimeSec ?? prev.playTimeSec,

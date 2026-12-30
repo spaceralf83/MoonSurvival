@@ -66,6 +66,7 @@ export interface TelemetrySnapshot {
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
   roverBuilt?: boolean;
+  starterRobotDockUsed?: boolean;
   inRover: boolean;
   nearRover: boolean;
   playTimeSec?: number;
@@ -110,6 +111,7 @@ export interface GameHudState {
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
   roverBuilt: boolean;
+  starterRobotDockUsed: boolean;
   inRover: boolean;
   nearRover: boolean;
   playTimeSec: number;
@@ -278,6 +280,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
     lunarCycle: evaluateLunarCycle(INITIAL_LUNAR_CYCLE_PHASE),
     rover: DEFAULT_ROVER_TELEMETRY,
     roverBuilt: false,
+    starterRobotDockUsed: false,
     inRover: false,
     nearRover: false,
     playTimeSec: 0,
@@ -338,6 +341,7 @@ export function createGameStore(initialQuality?: QualityLevel, initialControlMod
         lunarCycle: snapshot.lunarCycle,
         rover: snapshot.rover,
         roverBuilt: snapshot.roverBuilt ?? prev.roverBuilt,
+        starterRobotDockUsed: snapshot.starterRobotDockUsed ?? prev.starterRobotDockUsed,
         inRover: snapshot.inRover,
         nearRover: snapshot.nearRover,
         playTimeSec: snapshot.playTimeSec ?? prev.playTimeSec,

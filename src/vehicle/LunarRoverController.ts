@@ -411,16 +411,14 @@ export class LunarRoverController {
   public update(
     input: InputFrame | null,
     dtSec: number,
-    sunlightFactor: number,
-    nearBasePower: boolean,
+    _sunlightFactor: number,
+    onChargingDock: boolean,
   ): void {
     const dt = Math.min(Math.max(dtSec, 0.001), 0.1);
     const pos = this.colliderMesh.position;
 
-    // 1. Battery charging (Lander / Powered Base fast charge OR integrated Rover solar deck)
-    const solarChargeRate = 1.65 * Math.max(0, Math.min(1, sunlightFactor));
-    const baseChargeRate = nearBasePower ? 14.0 : 0;
-    const chargeRate = baseChargeRate + solarChargeRate;
+    // 1. Battery charging: Rover ONLY charges when parked directly on a powered Rover Charging Station
+    const chargeRate = onChargingDock ? 16.0 : 0;
     let drainRate = this.headlightsOn ? 0.12 : 0;
 
     if (this.occupied && input) {

@@ -42,7 +42,10 @@ export function BuildBar({
   const base = useStore((s) => s.base);
   const unlockedTier = base.unlockedTechTier;
   const has3DPrinter = base.has3DPrinter;
+  const hasPowered3DPrinter = base.hasPowered3DPrinter;
+  const hasRoverChargingDock = base.hasRoverChargingDock;
   const roverBuilt = useStore((s) => s.roverBuilt);
+  const starterRobotDockUsed = useStore((s) => s.starterRobotDockUsed);
   const preview = useStore((s) => s.buildPreview);
   const targetedModule = useStore((s) => s.targetedModule);
   const cableStartNodeId = useStore((s) => s.cableStartNodeId);
@@ -72,9 +75,7 @@ export function BuildBar({
             ⚡ STROMKABEL (1 ERZ)
           </span>
           <span class="text-white/15">|</span>
-          {!has3DPrinter ? (
-            <span class="text-[11px] text-amber-300">Zuerst 3D-Drucker platzieren</span>
-          ) : !canAffordCable && !cableValidation?.alreadyConnected ? (
+          {!canAffordCable && !cableValidation?.alreadyConnected ? (
             <span class="text-[11px] text-red-400">Ressourcen fehlen (1 Erz)</span>
           ) : cableStartNodeId ? (
             <span class="text-[11px] text-zinc-200 spx-num">
@@ -87,17 +88,17 @@ export function BuildBar({
             <span class="text-[11px] text-zinc-300">
               {targetedPowerNode
                 ? `TARGET: ${targetedPowerNode.name}`
-                : 'Solar-Array, Akku, Modul oder Starship-Verteiler anvisieren'}
+                : 'Solar-Array, Akku, Modul oder Starship-Port anvisieren'}
             </span>
           )}
 
           <div class="flex items-center gap-1.5 ml-1">
             <button
               type="button"
-              disabled={!targetedPowerNode || !has3DPrinter}
+              disabled={!targetedPowerNode}
               onClick={onTriggerCableAction}
               class={`min-h-[30px] rounded-md px-3 text-[10px] font-semibold uppercase tracking-wider transition ${
-                targetedPowerNode && has3DPrinter
+                targetedPowerNode
                   ? 'bg-blue-500 text-white hover:bg-blue-400 cursor-pointer'
                   : 'bg-white/5 text-zinc-600 cursor-not-allowed'
               }`}
@@ -232,9 +233,16 @@ export function BuildBar({
       <div class="spx-panel-solid pointer-events-auto flex max-w-full flex-col items-center gap-1.5 rounded-xl p-2">
         {!has3DPrinter && selectedTier === 1 && (
           <div class="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-3 py-1 text-[11px] text-cyan-200">
-            <strong>Grundstein:</strong> Platziere zuerst den <strong>3D-Drucker [1]</strong> — alle
-            weiteren Elemente, Stromkabel &amp; der Rover können nur in seiner direkten Nähe (18 m)
-            gebaut werden.
+            <strong>Start:</strong> Platziere den <strong>3D-Drucker [1]</strong> &amp; deine{' '}
+            <strong>Gratis-Roboter-Ladestation [6]</strong> und verbinde sie per{' '}
+            <strong>Stromkabel [2]</strong> mit einem der 4 Starship-Ports!
+          </div>
+        )}
+
+        {has3DPrinter && !hasPowered3DPrinter && selectedTier === 1 && (
+          <div class="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-200">
+            ⚡ <strong>3D-Drucker ohne Strom:</strong> Verbinde den 3D-Drucker per{' '}
+            <strong>Stromkabel [2]</strong> mit dem Starship-Akku oder Solar/Batterie.
           </div>
         )}
 
@@ -248,34 +256,50 @@ export function BuildBar({
           {tierModules.map((kind) => {
             const def = MODULE_CATALOG[kind];
             const selected = selectedKind === kind;
-            const affordable = canAffordModule(inventory, kind);
-            const needsPrinterFirst = !has3DPrinter && kind !== 'printer_3d';
+            const isFreeStarterDock = kind === 'charging_dock' && !starterRobotDockUsed;
+            const affordable = isFreeStarterDock || canAffordModule(inventory, kind);
+            const needsPrinterFirst =
+              kind !== 'printer_3d' &&
+              kind !== 'power_cable' &&
+              !isFreeStarterDock &&
+              (!has3DPrinter || !hasPowered3DPrinter);
+            const needsRoverDock = kind === 'lunar_rover' && !hasRoverChargingDock;
             const roverDone = kind === 'lunar_rover' && roverBuilt;
-            const cardDimmed = tierLocked || needsPrinterFirst || roverDone;
-            const costText = Object.entries(def.cost)
-              .map(([id, qty]) => `${qty} ${ITEM_CATALOG[id as ItemId].shortLabel}`)
-              .join(' · ');
+            const cardDimmed = tierLocked || needsPrinterFirst || needsRoverDock || roverDone;
+            const costText = isFreeStarterDock
+              ? '1× Gratis-Start'
+              : Object.entries(def.cost)
+                  .map(([id, qty]) => `${qty} ${ITEM_CATALOG[id as ItemId].shortLabel}`)
+                  .join(' · ');
 
             const specBadge =
               kind === 'printer_3d'
-                ? 'Grundstein · 18m'
+                ? '-0,5 / -5,5 kW'
                 : kind === 'power_cable'
                   ? '⚡ Kabel · 26m'
-                  : kind === 'lunar_rover'
-                    ? roverBuilt
-                      ? 'Bereits gebaut'
-                      : '4×4 Rover'
-                    : def.powerGenKw > 0
-                      ? `+${def.powerGenKw} kW`
-                      : def.batteryCapacity >= 50
-                        ? `${def.batteryCapacity} kWh`
-                        : def.settlerCapacity > 0
-                          ? `${def.settlerCapacity} Siedler`
-                          : def.o2GenRate > 0
-                            ? `+${def.o2GenRate} O₂/s`
-                            : def.powerDemandKw > 0
-                              ? `-${def.powerDemandKw} kW`
-                              : 'Relais 26m';
+                  : kind === 'charging_dock'
+                    ? isFreeStarterDock
+                      ? '1× GRATIS · -1,2 kW'
+                      : 'Roboter · -1,2 kW'
+                    : kind === 'rover_charging_dock'
+                      ? 'Rover · -2,5 kW'
+                      : kind === 'lunar_rover'
+                        ? roverBuilt
+                          ? 'Bereits gebaut'
+                          : needsRoverDock
+                            ? '🔒 Rover-Dock nötig'
+                            : '4×4 Rover'
+                        : def.powerGenKw > 0
+                          ? `+${def.powerGenKw} kW`
+                          : def.batteryCapacity >= 50
+                            ? `${def.batteryCapacity} kWh`
+                            : def.settlerCapacity > 0
+                              ? `${def.settlerCapacity} Siedler`
+                              : def.o2GenRate > 0
+                                ? `+${def.o2GenRate} O₂/s`
+                                : def.powerDemandKw > 0
+                                  ? `-${def.powerDemandKw} kW`
+                                  : 'Relais 26m';
 
             return (
               <button
@@ -295,7 +319,7 @@ export function BuildBar({
               >
                 <div class="flex items-center justify-between gap-1.5">
                   <span class="text-xs font-semibold truncate">
-                    {needsPrinterFirst ? '🔒 ' : ''}
+                    {needsPrinterFirst || needsRoverDock ? '🔒 ' : ''}
                     {def.shortLabel}
                   </span>
                   <span class="spx-num rounded border border-white/15 px-1 py-0.5 text-[9px] text-zinc-400">

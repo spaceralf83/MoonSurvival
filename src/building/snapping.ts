@@ -1,8 +1,7 @@
 import { DEFAULT_WORLD_SEED, sampleLunarHeight } from '../terrain/lunarHeightmap';
 import {
-  STARSHIP_NODE_ID,
   STARSHIP_PAD_BLOCK_RADIUS,
-  STARSHIP_TERMINAL_OFFSET,
+  STARSHIP_TERMINAL_PORTS,
 } from '../world/StarshipBase';
 import {
   MODULE_CATALOG,
@@ -61,15 +60,20 @@ function worldSocketPosition(
 }
 
 /**
- * Checks whether a world XZ coordinate lies within direct build proximity of any placed 3D-Drucker.
+ * Checks whether a world XZ coordinate lies within direct build proximity of any placed 3D-Drucker
+ * (optionally requiring that 3D-Drucker to be powered).
  */
 export function isWithinPrinterBuildRadius(
   x: number,
   z: number,
   placedModules: readonly PlacedModuleRecord[],
+  poweredModuleIds?: readonly string[],
 ): boolean {
+  const poweredSet = poweredModuleIds ? new Set(poweredModuleIds) : null;
   for (const mod of placedModules) {
-    if (mod.kind === 'printer_3d' && Math.hypot(x - mod.x, z - mod.z) <= PRINTER_BUILD_RADIUS) {
+    if (mod.kind !== 'printer_3d') continue;
+    if (poweredSet && !poweredSet.has(mod.id)) continue;
+    if (Math.hypot(x - mod.x, z - mod.z) <= PRINTER_BUILD_RADIUS) {
       return true;
     }
   }
@@ -79,7 +83,8 @@ export function isWithinPrinterBuildRadius(
 /**
  * Computes ghost placement coordinates for a module in front of the player,
  * applying magnetic port-to-port snapping when close to compatible sockets
- * and validating 3D-Drucker proximity, overlaps, Starship landing zone clearance, and player distance.
+ * and validating 3D-Drucker power & proximity, Rover charging dock prerequisite,
+ * free starter Robot dock, overlaps, Starship landing zone clearance, and player distance.
  */
 export function computeBuildPlacement(params: {
   kind: ModuleKind;
@@ -92,6 +97,8 @@ export function computeBuildPlacement(params: {
   canAfford: boolean;
   tierUnlocked?: boolean;
   roverAlreadyBuilt?: boolean;
+  poweredModuleIds?: readonly string[];
+  starterRobotDockAvailable?: boolean;
   seed?: number;
 }): PlacementCandidate {
   const {
@@ -105,6 +112,8 @@ export function computeBuildPlacement(params: {
     canAfford,
     tierUnlocked = true,
     roverAlreadyBuilt = false,
+    poweredModuleIds,
+    starterRobotDockAvailable = false,
     seed = DEFAULT_WORLD_SEED,
   } = params;
 
@@ -162,28 +171,41 @@ export function computeBuildPlacement(params: {
   // Validation checks
   let valid = true;
   let reason: string | null = null;
+  const isFreeStarterRobotDock = kind === 'charging_dock' && starterRobotDockAvailable;
 
   if (!tierUnlocked) {
     valid = false;
     reason = `Tech-Stufe ${def.tier} noch gesperrt`;
   }
 
-  // Cornerstone rule: 3D-Drucker must be placed first, and all other elements can only be built near it
-  if (valid && kind !== 'printer_3d') {
-    const hasPrinter = placedModules.some((m) => m.kind === 'printer_3d');
-    if (!hasPrinter) {
+  // Cornerstone rule: 3D-Drucker must be placed & powered first (except for the 1x free starter Robot Charging Dock)
+  if (valid && kind !== 'printer_3d' && !isFreeStarterRobotDock) {
+    const printers = placedModules.filter((m) => m.kind === 'printer_3d');
+    if (printers.length === 0) {
       valid = false;
       reason = 'Zuerst 3D-Drucker platzieren';
     } else if (kind === 'lunar_rover' && roverAlreadyBuilt) {
       valid = false;
       reason = 'Mond-Rover bereits gebaut';
-    } else if (!isWithinPrinterBuildRadius(x, z, placedModules)) {
+    } else if (
+      kind === 'lunar_rover' &&
+      !placedModules.some((m) => m.kind === 'rover_charging_dock')
+    ) {
       valid = false;
-      reason = `Nur in direkter Nähe des 3D-Druckers baubar (max. ${PRINTER_BUILD_RADIUS} m)`;
+      reason = 'Zuerst Rover-Ladestation bauen';
+    } else if (
+      poweredModuleIds !== undefined &&
+      !printers.some((p) => poweredModuleIds.includes(p.id))
+    ) {
+      valid = false;
+      reason = '3D-Drucker hat keinen Strom — ans Stromnetz anschließen';
+    } else if (!isWithinPrinterBuildRadius(x, z, placedModules, poweredModuleIds)) {
+      valid = false;
+      reason = `Nur in direkter Nähe eines bestromten 3D-Druckers baubar (max. ${PRINTER_BUILD_RADIUS} m)`;
     }
   }
 
-  if (valid && !canAfford) {
+  if (valid && !isFreeStarterRobotDock && !canAfford) {
     valid = false;
     reason = 'Ressourcen fehlen';
   }
@@ -262,8 +284,8 @@ export function findTargetedPlacedModule(
 }
 
 /**
- * Analytic ray-sphere targeting against both placed base modules AND the landed SpaceX Starship
- * external power terminal so the player can seamlessly wire power cables to/from the Starship.
+ * Analytic ray-sphere targeting against both placed base modules AND all landed SpaceX Starship
+ * external power terminals so the player can seamlessly wire power cables to/from any Starship port.
  */
 export function findTargetedPowerNode(
   rayOrigin: { x: number; y: number; z: number },
@@ -271,15 +293,17 @@ export function findTargetedPowerNode(
   placedModules: readonly PlacedModuleRecord[],
   starshipGroundY: number,
   maxDistance = 18,
+  starshipPortPositions?: Readonly<Record<string, { x: number; y: number; z: number }>>,
 ): TargetedPowerNode | null {
   let best: TargetedPowerNode | null = null;
   let bestDist = maxDistance;
 
-  // 1. Check Starship external power junction terminal
-  {
-    const tx = STARSHIP_TERMINAL_OFFSET.x;
-    const ty = starshipGroundY + STARSHIP_TERMINAL_OFFSET.y;
-    const tz = STARSHIP_TERMINAL_OFFSET.z;
+  // 1. Check all Starship external power junction ports
+  for (const port of STARSHIP_TERMINAL_PORTS) {
+    const pos = starshipPortPositions?.[port.id];
+    const tx = pos ? pos.x : port.x;
+    const ty = pos ? pos.y : starshipGroundY + port.y;
+    const tz = pos ? pos.z : port.z;
     const ox = tx - rayOrigin.x;
     const oy = ty - rayOrigin.y;
     const oz = tz - rayOrigin.z;
@@ -290,8 +314,8 @@ export function findTargetedPowerNode(
       if (perpSq <= hitR * hitR) {
         bestDist = proj;
         best = {
-          id: STARSHIP_NODE_ID,
-          name: 'Starship-Stromverteiler',
+          id: port.id,
+          name: port.label,
           isStarship: true,
           terminalX: tx,
           terminalY: ty,

@@ -1,8 +1,11 @@
 import {
+  getStarshipPortOffset,
+  isStarshipNodeId,
   STARSHIP_BATTERY_CAPACITY,
+  STARSHIP_INITIAL_CHARGE,
   STARSHIP_NODE_ID,
   STARSHIP_POWER_GEN_KW,
-  STARSHIP_TERMINAL_OFFSET,
+  STARSHIP_RATED_LOAD_KW,
 } from '../world/StarshipBase';
 import { MODULE_CATALOG, type PlacedModuleRecord, type TechTier } from './baseCatalog';
 import { PRINTER_BUILD_RADIUS } from './snapping';
@@ -10,11 +13,20 @@ import { PRINTER_BUILD_RADIUS } from './snapping';
 /** Maximum distance (m) for a single power cable span between two terminals or pylons. */
 export const MAX_CABLE_LENGTH = 26.0;
 
-/** Distance (m) within which a powered Charging Dock / Battery / Base node recharges Optimus. */
-export const BASE_SUPPLY_RADIUS = 7.2;
+/** Direct on-pad radius (m) for the Optimus robot to charge on a powered Robot Charging Station. */
+export const ROBOT_DOCK_CHARGE_RADIUS = 1.55;
+
+/** Direct on-pad radius (m) for the Lunar Rover to charge on a powered Rover Charging Station. */
+export const ROVER_DOCK_CHARGE_RADIUS = 2.6;
+
+/** Legacy alias retained for imports; robot charging now strictly uses ROBOT_DOCK_CHARGE_RADIUS. */
+export const BASE_SUPPLY_RADIUS = ROBOT_DOCK_CHARGE_RADIUS;
 
 /** Distance (m) within which a powered Tier 2 factory unlocks its recipes. */
 export const CRAFTING_STATION_RADIUS = 7.6;
+
+/** Rated continuous load (kW) per Battery Bank used to compute side-panel load utilization (%). */
+export const BATTERY_RATED_LOAD_KW = 10.0;
 
 export interface PowerCableRecord {
   id: string;
@@ -26,6 +38,22 @@ export interface BaseLink {
   id: string;
   fromId: string;
   toId: string;
+  powered: boolean;
+}
+
+export interface BatteryNodeStatus {
+  id: string;
+  stored: number;
+  capacity: number;
+  chargePercent: number;
+  /** Load utilization percentage [0..100] of this battery's connected grid. */
+  loadPercent: number;
+  /** Net power flow on this battery's grid in kW (>0 charging, <0 discharging). */
+  netKw: number;
+  /** Total demand on this battery's grid in kW. */
+  demandKw: number;
+  /** Total generation on this battery's grid in kW. */
+  genKw: number;
   powered: boolean;
 }
 
@@ -45,14 +73,24 @@ export interface BaseNetworkSnapshot {
 }
 
 export interface BaseSimulationState {
-  /** Normalized shared battery energy stored across placed base networks (kWh). */
+  /** Sum of stored battery energy across placed base battery banks (+ Starship when wired), in kWh. */
   storedEnergy: number;
+  /** Per-battery stored energy map (kWh), keyed by module ID and STARSHIP_NODE_ID. */
+  batteryLevels: Record<string, number>;
+  /** Per-battery live telemetry for 3D side displays and HUD. */
+  batteryStatuses: Record<string, BatteryNodeStatus>;
+  /** Landed Starship internal battery telemetry. */
+  starshipBatteryStored: number;
+  starshipBatteryCapacity: number;
+  starshipBatteryPercent: number;
   networks: BaseNetworkSnapshot[];
   links: BaseLink[];
   /** IDs of all placed modules that currently have live power via cables. */
   poweredModuleIds: string[];
   /** IDs of all placed modules connected to at least one power cable. */
   connectedModuleIds: string[];
+  /** IDs of 3D printers currently in elevated active production mode. */
+  activePrinterIds: string[];
   totalModules: number;
   totalCables: number;
   totalPowerGenKw: number;
@@ -64,27 +102,59 @@ export interface BaseSimulationState {
   anyOxygenated: boolean;
   /** True once at least one 3D-Drucker (cornerstone) has been placed. */
   has3DPrinter: boolean;
-  /** True when the player is within direct build proximity of a placed 3D-Drucker. */
+  /** True when at least one placed 3D-Drucker currently has live power. */
+  hasPowered3DPrinter: boolean;
+  /** True when the player is within direct build proximity of a powered 3D-Drucker. */
   near3DPrinter: boolean;
+  /** True once at least one Rover Charging Station has been built. */
+  hasRoverChargingDock: boolean;
   /** Highest unlocked Tech Tier (1 = Robot/Power, 2 = Factories, 3 = Human Settlers). */
   unlockedTechTier: TechTier;
   /** Total human settler capacity provided by powered & oxygenated Tier 3 habitats. */
   readySettlerCapacity: number;
   /** Total built settler capacity (even if unpowered/unoxygenated). */
   totalSettlerCapacity: number;
+  /** True ONLY when Optimus stands directly on a powered Robot Charging Station. */
   playerInBaseSupply: boolean;
+  /** True ONLY when the Lunar Rover is parked directly on a powered Rover Charging Station. */
+  roverOnChargingDock: boolean;
   nearRefinery: boolean;
   nearCraftingStation: boolean;
   nearIcePlant: boolean;
 }
 
-export function createEmptyBaseSimState(): BaseSimulationState {
+export function createEmptyBaseSimState(
+  starshipStored: number = STARSHIP_INITIAL_CHARGE,
+): BaseSimulationState {
+  const clampedStarship = Math.max(0, Math.min(STARSHIP_BATTERY_CAPACITY, starshipStored));
+  const starshipPct =
+    STARSHIP_BATTERY_CAPACITY > 0
+      ? Math.round((clampedStarship / STARSHIP_BATTERY_CAPACITY) * 100)
+      : 0;
   return {
     storedEnergy: 0,
+    batteryLevels: { [STARSHIP_NODE_ID]: Math.round(clampedStarship * 100) / 100 },
+    batteryStatuses: {
+      [STARSHIP_NODE_ID]: {
+        id: STARSHIP_NODE_ID,
+        stored: Math.round(clampedStarship * 10) / 10,
+        capacity: STARSHIP_BATTERY_CAPACITY,
+        chargePercent: starshipPct,
+        loadPercent: 0,
+        netKw: 0,
+        demandKw: 0,
+        genKw: 0,
+        powered: clampedStarship > 0.05,
+      },
+    },
+    starshipBatteryStored: Math.round(clampedStarship * 10) / 10,
+    starshipBatteryCapacity: STARSHIP_BATTERY_CAPACITY,
+    starshipBatteryPercent: starshipPct,
     networks: [],
     links: [],
     poweredModuleIds: [],
     connectedModuleIds: [],
+    activePrinterIds: [],
     totalModules: 0,
     totalCables: 0,
     totalPowerGenKw: 0,
@@ -95,11 +165,14 @@ export function createEmptyBaseSimState(): BaseSimulationState {
     anyPowered: false,
     anyOxygenated: false,
     has3DPrinter: false,
+    hasPowered3DPrinter: false,
     near3DPrinter: false,
+    hasRoverChargingDock: false,
     unlockedTechTier: 1,
     readySettlerCapacity: 0,
     totalSettlerCapacity: 0,
     playerInBaseSupply: false,
+    roverOnChargingDock: false,
     nearRefinery: false,
     nearCraftingStation: false,
     nearIcePlant: false,
@@ -118,7 +191,7 @@ export interface CableValidationResult {
 }
 
 /**
- * Validates whether a power cable can be drawn between two power nodes (placed modules or 'starship_core').
+ * Validates whether a power cable can be drawn between two power nodes (placed modules or any Starship port).
  */
 export function validatePowerCableConnection(params: {
   fromId: string;
@@ -130,10 +203,19 @@ export function validatePowerCableConnection(params: {
   if (fromId === toId) {
     return { valid: false, distance: 0, alreadyConnected: false, reason: 'Gleiches Modul gewählt' };
   }
+  if (isStarshipNodeId(fromId) && isStarshipNodeId(toId)) {
+    return {
+      valid: false,
+      distance: 0,
+      alreadyConnected: false,
+      reason: 'Beide Anschlüsse gehören zum Starship',
+    };
+  }
 
   const getPos = (id: string): { x: number; z: number } | null => {
-    if (id === STARSHIP_NODE_ID) {
-      return { x: STARSHIP_TERMINAL_OFFSET.x, z: STARSHIP_TERMINAL_OFFSET.z };
+    if (isStarshipNodeId(id)) {
+      const off = getStarshipPortOffset(id);
+      return { x: off.x, z: off.z };
     }
     const mod = modules.find((m) => m.id === id);
     return mod ? { x: mod.x, z: mod.z } : null;
@@ -172,45 +254,65 @@ export function validatePowerCableConnection(params: {
 }
 
 /**
- * Evaluates explicit player-wired power cable networks (including the landed Starship power terminal),
- * steps battery charging/discharging, determines powered & oxygenated modules, computes Tech Tier
- * unlocks (Tier 1 -> Tier 2 -> Tier 3), and checks Optimus proximity to Charging Docks & Factories.
+ * Evaluates explicit player-wired power cable networks (including all landed Starship power ports),
+ * steps per-battery charging/discharging, models direct solar vs battery night behavior,
+ * computes 3D printer idle vs active production power draw, determines powered & oxygenated modules,
+ * evaluates Tech Tier unlocks, and enforces strict on-pad Robot & Rover charging.
  */
 export function stepBaseSimulation(params: {
-  prevStoredEnergy: number;
+  prevStoredEnergy?: number;
+  prevBatteryLevels?: Readonly<Record<string, number>>;
   modules: readonly PlacedModuleRecord[];
   cables?: readonly PowerCableRecord[];
   playerX: number;
   playerZ: number;
+  roverX?: number;
+  roverZ?: number;
+  activePrinterIds?: readonly string[];
   dtSec: number;
   /** Solar illumination factor in [0, 1] (1.0 in daylight, 0.0 in lunar night). */
   sunlightFactor?: number;
 }): BaseSimulationState {
   const {
-    prevStoredEnergy,
+    prevStoredEnergy = 0,
+    prevBatteryLevels,
     modules,
     cables = [],
     playerX,
     playerZ,
+    roverX,
+    roverZ,
+    activePrinterIds = [],
     dtSec,
     sunlightFactor = 1.0,
   } = params;
 
+  const initialStarshipStored =
+    prevBatteryLevels && prevBatteryLevels[STARSHIP_NODE_ID] !== undefined
+      ? Math.max(0, Math.min(STARSHIP_BATTERY_CAPACITY, prevBatteryLevels[STARSHIP_NODE_ID]))
+      : STARSHIP_INITIAL_CHARGE;
+
   if (modules.length === 0) {
-    return createEmptyBaseSimState();
+    return createEmptyBaseSimState(initialStarshipStored);
   }
+
+  const activePrinterSet = new Set(activePrinterIds);
 
   // Node index 0..modules.length-1 = placed modules; optional node index = modules.length for Starship when wired
   const idToIndex = new Map<string, number>();
   modules.forEach((mod, idx) => idToIndex.set(mod.id, idx));
 
   const starshipWired = cables.some(
-    (c) => c.fromId === STARSHIP_NODE_ID || c.toId === STARSHIP_NODE_ID,
+    (c) => isStarshipNodeId(c.fromId) || isStarshipNodeId(c.toId),
   );
   const starshipIdx = starshipWired ? modules.length : -1;
-  if (starshipWired) {
-    idToIndex.set(STARSHIP_NODE_ID, starshipIdx);
-  }
+
+  const resolveNodeIndex = (id: string): number | undefined => {
+    if (isStarshipNodeId(id)) {
+      return starshipWired ? starshipIdx : undefined;
+    }
+    return idToIndex.get(id);
+  };
 
   const totalNodes = starshipWired ? modules.length + 1 : modules.length;
   const adj: number[][] = Array.from({ length: totalNodes }, () => []);
@@ -219,8 +321,8 @@ export function stepBaseSimulation(params: {
   const seenCableKeys = new Set<string>();
 
   for (const cable of cables) {
-    const a = idToIndex.get(cable.fromId);
-    const b = idToIndex.get(cable.toId);
+    const a = resolveNodeIndex(cable.fromId);
+    const b = resolveNodeIndex(cable.toId);
     if (a === undefined || b === undefined || a === b) continue;
     const key = canonicalCableKey(cable.fromId, cable.toId);
     if (seenCableKeys.has(key)) continue;
@@ -233,7 +335,7 @@ export function stepBaseSimulation(params: {
     validCables.push(cable);
   }
 
-  // BFS connected components strictly across player-drawn power cables!
+  // BFS connected components strictly across player-drawn power cables
   const visited = new Uint8Array(totalNodes);
   const componentLists: number[][] = [];
   const nodeComponentIdx = new Int32Array(totalNodes).fill(-1);
@@ -259,18 +361,45 @@ export function stepBaseSimulation(params: {
     componentLists.push(comp);
   }
 
-  // Distribute total stored energy proportionally across networks by battery capacity
+  // Resolve per-battery starting energy (supports both per-node map & legacy prevStoredEnergy)
   let totalCapacityAll = starshipWired ? STARSHIP_BATTERY_CAPACITY : 0;
   for (const mod of modules) {
     totalCapacityAll += MODULE_CATALOG[mod.kind].batteryCapacity;
   }
-  const clampedPrevEnergy = Math.max(0, Math.min(totalCapacityAll, prevStoredEnergy));
-  const initialRatio = totalCapacityAll > 0 ? clampedPrevEnergy / totalCapacityAll : 0;
+
+  const nodePrevEnergy = new Map<string, number>();
+  if (prevBatteryLevels) {
+    nodePrevEnergy.set(STARSHIP_NODE_ID, initialStarshipStored);
+    for (const mod of modules) {
+      const cap = MODULE_CATALOG[mod.kind].batteryCapacity;
+      if (cap > 0) {
+        const stored = prevBatteryLevels[mod.id] ?? 0;
+        nodePrevEnergy.set(mod.id, Math.max(0, Math.min(cap, stored)));
+      }
+    }
+  } else {
+    const clampedPrevEnergy = Math.max(0, Math.min(totalCapacityAll, prevStoredEnergy));
+    const initialRatio = totalCapacityAll > 0 ? clampedPrevEnergy / totalCapacityAll : 0;
+    nodePrevEnergy.set(
+      STARSHIP_NODE_ID,
+      starshipWired ? STARSHIP_BATTERY_CAPACITY * initialRatio : STARSHIP_INITIAL_CHARGE,
+    );
+    for (const mod of modules) {
+      const cap = MODULE_CATALOG[mod.kind].batteryCapacity;
+      if (cap > 0) {
+        nodePrevEnergy.set(mod.id, cap * initialRatio);
+      }
+    }
+  }
 
   const dt = Math.min(Math.max(dtSec, 0), 0.5);
   const networks: BaseNetworkSnapshot[] = [];
   const compPowered: boolean[] = [];
   const poweredModuleSet = new Set<string>();
+  const nextBatteryLevels: Record<string, number> = {
+    [STARSHIP_NODE_ID]: Math.round((nodePrevEnergy.get(STARSHIP_NODE_ID) ?? initialStarshipStored) * 100) / 100,
+  };
+  const batteryStatuses: Record<string, BatteryNodeStatus> = {};
 
   let totalPowerGenKw = 0;
   let totalPowerDemandKw = 0;
@@ -278,6 +407,7 @@ export function stepBaseSimulation(params: {
   let anyPowered = false;
   let anyOxygenated = false;
   let playerInBaseSupply = false;
+  let roverOnChargingDock = false;
   let nearRefinery = false;
   let nearCraftingStation = false;
   let nearIcePlant = false;
@@ -285,7 +415,9 @@ export function stepBaseSimulation(params: {
   let totalSettlerCapacity = 0;
 
   let has3DPrinter = false;
+  let hasPowered3DPrinter = false;
   let near3DPrinter = false;
+  let hasRoverChargingDock = false;
   let hasPoweredSolar = false;
   let hasPoweredBattery = false;
   let hasPoweredTier2Factory = false;
@@ -294,16 +426,22 @@ export function stepBaseSimulation(params: {
     let powerGenKw = 0;
     let powerDemandKw = 0;
     let batteryCapacity = 0;
+    let batteryStored = 0;
+    let ratedLoadKw = 0;
     let o2GenRate = 0;
     let o2DemandRate = 0;
     let includesStarship = false;
     const compModuleIds: string[] = [];
+    const compBatteryNodes: Array<{ id: string; capacity: number }> = [];
 
     for (const nodeIdx of comp) {
       if (nodeIdx === starshipIdx) {
         includesStarship = true;
         powerGenKw += STARSHIP_POWER_GEN_KW;
         batteryCapacity += STARSHIP_BATTERY_CAPACITY;
+        batteryStored += nodePrevEnergy.get(STARSHIP_NODE_ID) ?? initialStarshipStored;
+        ratedLoadKw += STARSHIP_RATED_LOAD_KW;
+        compBatteryNodes.push({ id: STARSHIP_NODE_ID, capacity: STARSHIP_BATTERY_CAPACITY });
         compModuleIds.push(STARSHIP_NODE_ID);
         continue;
       }
@@ -311,20 +449,31 @@ export function stepBaseSimulation(params: {
       const def = MODULE_CATALOG[mod.kind];
       compModuleIds.push(mod.id);
       powerGenKw += def.powerGenKw * sunlightFactor;
-      powerDemandKw += def.powerDemandKw;
-      batteryCapacity += def.batteryCapacity;
+
+      const isActivePrinter = mod.kind === 'printer_3d' && activePrinterSet.has(mod.id);
+      const moduleDemand = isActivePrinter
+        ? (def.activePowerDemandKw ?? def.powerDemandKw)
+        : def.powerDemandKw;
+      powerDemandKw += moduleDemand;
+
+      if (def.batteryCapacity > 0) {
+        batteryCapacity += def.batteryCapacity;
+        batteryStored += nodePrevEnergy.get(mod.id) ?? 0;
+        ratedLoadKw += BATTERY_RATED_LOAD_KW;
+        compBatteryNodes.push({ id: mod.id, capacity: def.batteryCapacity });
+      }
       o2GenRate += def.o2GenRate;
       o2DemandRate += def.o2DemandRate;
       totalSettlerCapacity += def.settlerCapacity;
     }
 
     const netKw = powerGenKw - powerDemandKw;
-    let batteryStored = batteryCapacity * initialRatio;
     if (batteryCapacity > 0) {
       batteryStored = Math.max(0, Math.min(batteryCapacity, batteryStored + netKw * dt));
     }
 
-    // A component is powered only if it actually has generation >= demand or stored battery energy!
+    // Direct solar: loses power immediately at night (sunlightFactor = 0 -> powerGenKw = 0 < demand).
+    // With battery (or Starship): remains powered as long as the battery still has charge!
     const hasEnergySource = powerGenKw > 0.05 || batteryStored > 0.05;
     const powered =
       powerDemandKw <= 0
@@ -338,6 +487,26 @@ export function stepBaseSimulation(params: {
 
     const batteryPercent =
       batteryCapacity > 0 ? Math.round((batteryStored / batteryCapacity) * 100) : 0;
+    const compLoadPercent =
+      ratedLoadKw > 0 ? Math.min(100, Math.round((powerDemandKw / ratedLoadKw) * 100)) : 0;
+
+    for (const bNode of compBatteryNodes) {
+      const share = batteryCapacity > 0 ? bNode.capacity / batteryCapacity : 0;
+      const nodeStored = batteryStored * share;
+      const roundedStored = Math.round(nodeStored * 100) / 100;
+      nextBatteryLevels[bNode.id] = roundedStored;
+      batteryStatuses[bNode.id] = {
+        id: bNode.id,
+        stored: Math.round(nodeStored * 10) / 10,
+        capacity: bNode.capacity,
+        chargePercent: bNode.capacity > 0 ? Math.round((nodeStored / bNode.capacity) * 100) : 0,
+        loadPercent: compLoadPercent,
+        netKw: Math.round(netKw * 10) / 10,
+        demandKw: Math.round(powerDemandKw * 10) / 10,
+        genKw: Math.round(powerGenKw * 10) / 10,
+        powered,
+      };
+    }
 
     networks.push({
       id: `net-${idx + 1}`,
@@ -360,7 +529,7 @@ export function stepBaseSimulation(params: {
     if (powered) anyPowered = true;
     if (oxygenated) anyOxygenated = true;
 
-    // Evaluate per-module status, Tech Tier unlock triggers, and robot proximity
+    // Evaluate per-module status, Tech Tier unlock triggers, and strict on-pad charging
     const hasMultiNodeWire = comp.length >= 2;
     for (const nodeIdx of comp) {
       if (nodeIdx === starshipIdx) continue;
@@ -371,11 +540,15 @@ export function stepBaseSimulation(params: {
         poweredModuleSet.add(mod.id);
       }
 
-      // Tech Tier 2 unlock: at least one wired Solar Array + Battery Bank (or Charging Dock) in a powered grid
+      if (mod.kind === 'rover_charging_dock') {
+        hasRoverChargingDock = true;
+      }
+
+      // Tech Tier 2 unlock: at least one wired Solar Array + Battery Bank in a powered grid
       if (powered && hasMultiNodeWire && mod.kind === 'solar_panel') {
         hasPoweredSolar = true;
       }
-      if (powered && hasMultiNodeWire && (mod.kind === 'battery_bank' || mod.kind === 'charging_dock')) {
+      if (powered && hasMultiNodeWire && mod.kind === 'battery_bank') {
         hasPoweredBattery = true;
       }
       // Tech Tier 3 unlock: at least one powered Tier 2 factory (Refinery or Component Factory)
@@ -390,14 +563,30 @@ export function stepBaseSimulation(params: {
       const dist = Math.hypot(playerX - mod.x, playerZ - mod.z);
       if (mod.kind === 'printer_3d') {
         has3DPrinter = true;
-        if (dist <= PRINTER_BUILD_RADIUS) {
-          near3DPrinter = true;
+        if (powered) {
+          hasPowered3DPrinter = true;
+          if (dist <= PRINTER_BUILD_RADIUS) {
+            near3DPrinter = true;
+          }
         }
       }
-      // Optimus robot only needs live ELECTRICITY (no O2!) to recharge at powered Charging Docks / Batteries / Habitats
-      if (def.providesRobotCharging && powered && dist <= BASE_SUPPLY_RADIUS) {
+
+      // Optimus robot ONLY recharges when standing directly on a powered Robot Charging Station
+      if (def.providesRobotCharging && powered && dist <= ROBOT_DOCK_CHARGE_RADIUS) {
         playerInBaseSupply = true;
       }
+
+      // Lunar Rover ONLY recharges when parked directly on a powered Rover Charging Station
+      if (
+        def.providesRoverCharging &&
+        powered &&
+        roverX !== undefined &&
+        roverZ !== undefined &&
+        Math.hypot(roverX - mod.x, roverZ - mod.z) <= ROVER_DOCK_CHARGE_RADIUS
+      ) {
+        roverOnChargingDock = true;
+      }
+
       if (def.providesRefinery && powered && dist <= CRAFTING_STATION_RADIUS) {
         nearRefinery = true;
       }
@@ -410,7 +599,25 @@ export function stepBaseSimulation(params: {
     }
   });
 
-  // Also allow Tier 2 unlock if a battery/charging dock is wired to Starship OR if Solar + Battery are wired together
+  // Ensure Starship battery status is always populated even when unwired
+  if (!batteryStatuses[STARSHIP_NODE_ID]) {
+    const sStored = nextBatteryLevels[STARSHIP_NODE_ID] ?? initialStarshipStored;
+    batteryStatuses[STARSHIP_NODE_ID] = {
+      id: STARSHIP_NODE_ID,
+      stored: Math.round(sStored * 10) / 10,
+      capacity: STARSHIP_BATTERY_CAPACITY,
+      chargePercent:
+        STARSHIP_BATTERY_CAPACITY > 0
+          ? Math.round((sStored / STARSHIP_BATTERY_CAPACITY) * 100)
+          : 0,
+      loadPercent: 0,
+      netKw: 0,
+      demandKw: 0,
+      genKw: 0,
+      powered: sStored > 0.05,
+    };
+  }
+
   const tier2Unlocked =
     (hasPoweredSolar && hasPoweredBattery) ||
     hasPoweredTier2Factory ||
@@ -421,7 +628,7 @@ export function stepBaseSimulation(params: {
   const unlockedTechTier: TechTier = tier3Unlocked ? 3 : tier2Unlocked ? 2 : 1;
 
   const links: BaseLink[] = validCables.map((cable) => {
-    const aIdx = idToIndex.get(cable.fromId)!;
+    const aIdx = resolveNodeIndex(cable.fromId)!;
     const compId = nodeComponentIdx[aIdx];
     return {
       id: cable.id,
@@ -431,12 +638,20 @@ export function stepBaseSimulation(params: {
     };
   });
 
+  const starshipStatus = batteryStatuses[STARSHIP_NODE_ID];
+
   return {
     storedEnergy: Math.round(totalBatteryStored * 100) / 100,
+    batteryLevels: nextBatteryLevels,
+    batteryStatuses,
+    starshipBatteryStored: starshipStatus.stored,
+    starshipBatteryCapacity: STARSHIP_BATTERY_CAPACITY,
+    starshipBatteryPercent: starshipStatus.chargePercent,
     networks,
     links,
     poweredModuleIds: Array.from(poweredModuleSet),
     connectedModuleIds: Array.from(connectedSet),
+    activePrinterIds: Array.from(activePrinterSet),
     totalModules: modules.length,
     totalCables: links.length,
     totalPowerGenKw: Math.round(totalPowerGenKw * 10) / 10,
@@ -448,11 +663,14 @@ export function stepBaseSimulation(params: {
     anyPowered,
     anyOxygenated,
     has3DPrinter,
+    hasPowered3DPrinter,
     near3DPrinter,
+    hasRoverChargingDock,
     unlockedTechTier,
     readySettlerCapacity,
     totalSettlerCapacity,
     playerInBaseSupply,
+    roverOnChargingDock,
     nearRefinery,
     nearCraftingStation,
     nearIcePlant,

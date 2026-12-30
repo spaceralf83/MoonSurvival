@@ -14,30 +14,64 @@ import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugi
 
 import { DEFAULT_WORLD_SEED, sampleLunarHeight } from '../terrain/lunarHeightmap';
 
-/** Virtual network node ID used to connect external power cables directly to the landed Starship. */
+/** Virtual network node ID used for the landed Starship internal battery & power bus. */
 export const STARSHIP_NODE_ID = 'starship_core';
 
-/** Radius (m) around the 1:1 Starship where the Optimus robot & Rover recharge directly. */
+/** Legacy radius constant retained for backward compatibility; charging now requires a Charging Dock. */
 export const STARSHIP_SUPPLY_RADIUS = 16.0;
 
 /** Minimum horizontal clearance around (0, 0) where player modules cannot overlap the 9 m Starship & legs. */
 export const STARSHIP_PAD_BLOCK_RADIUS = 8.8;
 
-/** Continuous auxiliary reactor/solar bus output (kW) & internal buffer battery (kWh) of the landed Starship. */
-export const STARSHIP_POWER_GEN_KW = 4.5;
-export const STARSHIP_BATTERY_CAPACITY = 60;
+/**
+ * The landed Starship acts as an initially charged high-capacity battery (Akku), not an infinite generator.
+ * Players can draw power from it via cables or recharge it by wiring Solar Panels to any Starship port.
+ */
+export const STARSHIP_POWER_GEN_KW = 0;
+export const STARSHIP_BATTERY_CAPACITY = 200;
+export const STARSHIP_INITIAL_CHARGE = 200;
+export const STARSHIP_RATED_LOAD_KW = 15.0;
 
-/** Local world offset of the Starship external power cable junction terminal relative to (0, groundY, 0). */
+export interface StarshipTerminalPort {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Multiple external power cable connection points distributed around the Starship perimeter. */
+export const STARSHIP_TERMINAL_PORTS: readonly StarshipTerminalPort[] = [
+  { id: 'starship_port_1', label: 'Starship-Port 1 (O)', x: 7.9, y: 1.85, z: 2.5 },
+  { id: 'starship_port_2', label: 'Starship-Port 2 (W)', x: -7.9, y: 1.85, z: -2.5 },
+  { id: 'starship_port_3', label: 'Starship-Port 3 (N)', x: -2.5, y: 1.85, z: 7.9 },
+  { id: 'starship_port_4', label: 'Starship-Port 4 (S)', x: 2.5, y: 1.85, z: -7.9 },
+] as const;
+
+/** Default primary Starship power terminal offset (Port 1) for backward compatibility. */
 export const STARSHIP_TERMINAL_OFFSET = {
-  x: 7.9,
-  y: 1.85,
-  z: 2.5,
+  x: STARSHIP_TERMINAL_PORTS[0].x,
+  y: STARSHIP_TERMINAL_PORTS[0].y,
+  z: STARSHIP_TERMINAL_PORTS[0].z,
 } as const;
+
+export function isStarshipNodeId(id: string): boolean {
+  return id === STARSHIP_NODE_ID || STARSHIP_TERMINAL_PORTS.some((p) => p.id === id);
+}
+
+export function getStarshipPortOffset(id: string): { x: number; y: number; z: number } {
+  const port = STARSHIP_TERMINAL_PORTS.find((p) => p.id === id);
+  if (port) {
+    return { x: port.x, y: port.y, z: port.z };
+  }
+  return STARSHIP_TERMINAL_OFFSET;
+}
 
 export interface StarshipBaseHandle {
   root: TransformNode;
   groundY: number;
   terminalPosition: Vector3;
+  terminalPositions: Record<string, Vector3>;
   shadowMeshes: Mesh[];
   setShadowGenerator: (shadowGen: ShadowGenerator | CascadedShadowGenerator | null) => void;
   dispose: () => void;
@@ -319,44 +353,42 @@ export function createStarshipBase(
   airlockDoor.rotation.y = Math.PI * 0.25;
   addPart(airlockDoor, darkMetalMat, false);
 
-  // 8. External Power Distribution Terminal (Starship -> Base Power Cable Junction)
-  const termGroundLocalY =
-    sampleLunarHeight(STARSHIP_TERMINAL_OFFSET.x, STARSHIP_TERMINAL_OFFSET.z, seed) - groundY;
-  const termPedestal = MeshBuilder.CreateBox(
-    'starshipPowerPedestal',
-    { width: 0.95, height: 1.45, depth: 0.95 },
-    scene,
-  );
-  termPedestal.position.set(
-    STARSHIP_TERMINAL_OFFSET.x,
-    termGroundLocalY + 0.725,
-    STARSHIP_TERMINAL_OFFSET.z,
-  );
-  addPart(termPedestal, darkMetalMat, true);
+  // 8. External Power Distribution Terminals (4 Starship -> Base Power Cable Junction Ports)
+  const terminalPositions: Record<string, Vector3> = {};
+  for (const port of STARSHIP_TERMINAL_PORTS) {
+    const termGroundLocalY = sampleLunarHeight(port.x, port.z, seed) - groundY;
+    const termPedestal = MeshBuilder.CreateBox(
+      `starshipPowerPedestal_${port.id}`,
+      { width: 0.95, height: 1.45, depth: 0.95 },
+      scene,
+    );
+    termPedestal.position.set(port.x, termGroundLocalY + 0.725, port.z);
+    addPart(termPedestal, darkMetalMat, true);
 
-  const termMast = MeshBuilder.CreateCylinder(
-    'starshipPowerMast',
-    { diameter: 0.16, height: 0.7, tessellation: 10 },
-    scene,
-  );
-  termMast.position.set(
-    STARSHIP_TERMINAL_OFFSET.x,
-    termGroundLocalY + 1.65,
-    STARSHIP_TERMINAL_OFFSET.z,
-  );
-  addPart(termMast, stainlessMat, true);
+    const termMast = MeshBuilder.CreateCylinder(
+      `starshipPowerMast_${port.id}`,
+      { diameter: 0.16, height: 0.7, tessellation: 10 },
+      scene,
+    );
+    termMast.position.set(port.x, termGroundLocalY + 1.65, port.z);
+    addPart(termMast, stainlessMat, true);
 
-  const termRing = MeshBuilder.CreateTorus(
-    'starshipPowerTerminalRing',
-    { diameter: 0.56, thickness: 0.08, tessellation: 18 },
-    scene,
-  );
-  termRing.position.set(
-    STARSHIP_TERMINAL_OFFSET.x,
-    termGroundLocalY + STARSHIP_TERMINAL_OFFSET.y,
-    STARSHIP_TERMINAL_OFFSET.z,
-  );
-  addPart(termRing, cyanGlowMat, false);
+    const termRing = MeshBuilder.CreateTorus(
+      `starshipPowerTerminalRing_${port.id}`,
+      { diameter: 0.56, thickness: 0.08, tessellation: 18 },
+      scene,
+    );
+    termRing.position.set(port.x, termGroundLocalY + port.y, port.z);
+    addPart(termRing, cyanGlowMat, false);
+
+    terminalPositions[port.id] = new Vector3(
+      port.x,
+      groundY + termGroundLocalY + port.y,
+      port.z,
+    );
+  }
+  const terminalPosition = terminalPositions[STARSHIP_TERMINAL_PORTS[0].id].clone();
+  terminalPositions[STARSHIP_NODE_ID] = terminalPosition.clone();
 
   // Ground floodlight around the Starship base for lunar night visibility
   const apronLight = new PointLight('starshipApronLight', new Vector3(-6.2, 8.5, -6.2), scene);
@@ -390,16 +422,11 @@ export function createStarshipBase(
     m.freezeWorldMatrix();
   }
 
-  const terminalPosition = new Vector3(
-    STARSHIP_TERMINAL_OFFSET.x,
-    groundY + termGroundLocalY + STARSHIP_TERMINAL_OFFSET.y,
-    STARSHIP_TERMINAL_OFFSET.z,
-  );
-
   return {
     root,
     groundY,
     terminalPosition,
+    terminalPositions,
     shadowMeshes,
     setShadowGenerator: (nextShadowGen) => {
       if (!nextShadowGen) return;

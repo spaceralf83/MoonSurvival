@@ -83,8 +83,8 @@ describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Te
     expect(farFromPrinter.valid).toBe(false);
     expect(farFromPrinter.reason).toContain('3D-Drucker');
 
-    // Base simulation tracks has3DPrinter and near3DPrinter
-    const simNear = stepBaseSimulation({
+    // Unpowered 3D-Drucker is tracked as placed, but near3DPrinter requires live power
+    const simUnpowered = stepBaseSimulation({
       prevStoredEnergy: 0,
       modules: [printer],
       cables: [],
@@ -92,13 +92,27 @@ describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Te
       playerZ: 10,
       dtSec: 0.1,
     });
-    expect(simNear.has3DPrinter).toBe(true);
-    expect(simNear.near3DPrinter).toBe(true);
+    expect(simUnpowered.has3DPrinter).toBe(true);
+    expect(simUnpowered.hasPowered3DPrinter).toBe(false);
+    expect(simUnpowered.near3DPrinter).toBe(false);
+
+    // Once wired to a Starship port (initially charged battery), 3D-Drucker is powered and active
+    const simNearPowered = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 200 },
+      modules: [printer],
+      cables: [{ id: 'c-star', fromId: 'starship_port_1', toId: 'printer-1' }],
+      playerX: 18,
+      playerZ: 10,
+      dtSec: 0.1,
+    });
+    expect(simNearPowered.has3DPrinter).toBe(true);
+    expect(simNearPowered.hasPowered3DPrinter).toBe(true);
+    expect(simNearPowered.near3DPrinter).toBe(true);
 
     const simFar = stepBaseSimulation({
-      prevStoredEnergy: 0,
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 200 },
       modules: [printer],
-      cables: [],
+      cables: [{ id: 'c-star', fromId: 'starship_port_1', toId: 'printer-1' }],
       playerX: 60,
       playerZ: 60,
       dtSec: 0.1,
@@ -156,13 +170,14 @@ describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Te
     expect(onStarship.reason).toContain('Starship');
   });
 
-  it('includes craftable power_cable and high-cost lunar_rover in Tier 1, and deducts/refunds 100% of resource costs', () => {
+  it('includes craftable power_cable, charging docks, and high-cost lunar_rover in Tier 1, and deducts/refunds 100% of resource costs', () => {
     expect(MODULES_BY_TIER[1]).toContain('printer_3d');
     expect(MODULES_BY_TIER[1]).toContain('power_cable');
     expect(MODULES_BY_TIER[1]).toContain('solar_panel');
     expect(MODULES_BY_TIER[1]).toContain('battery_bank');
     expect(MODULES_BY_TIER[1]).toContain('power_pylon');
     expect(MODULES_BY_TIER[1]).toContain('charging_dock');
+    expect(MODULES_BY_TIER[1]).toContain('rover_charging_dock');
     expect(MODULES_BY_TIER[1]).toContain('lunar_rover');
     expect(MODULES_BY_TIER[2]).toContain('regolith_refinery');
     expect(MODULES_BY_TIER[2]).toContain('crafting_station');
@@ -172,7 +187,10 @@ describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Te
     expect(MODULES_BY_TIER[3]).toContain('hydroponics_bay');
     expect(MODULES_BY_TIER[3]).toContain('med_research_lab');
 
-    // Rover in Tier 1 has a relatively high resource cost compared to standard Tier 1 modules
+    // Charging stations and Rover have high resource costs
+    expect(MODULE_CATALOG.charging_dock.cost.ore ?? 0).toBeGreaterThanOrEqual(7);
+    expect(MODULE_CATALOG.rover_charging_dock.cost.ore ?? 0).toBeGreaterThanOrEqual(8);
+    expect(MODULE_CATALOG.rover_charging_dock.cost.regolith ?? 0).toBeGreaterThanOrEqual(8);
     const roverCost = MODULE_CATALOG.lunar_rover.cost;
     expect(roverCost.ore ?? 0).toBeGreaterThanOrEqual(10);
     expect(roverCost.regolith ?? 0).toBeGreaterThanOrEqual(8);
@@ -186,6 +204,14 @@ describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Te
       z: 10,
       rotationY: 0,
     };
+    const roverDock: PlacedModuleRecord = {
+      id: 'rdock-1',
+      kind: 'rover_charging_dock',
+      x: 24,
+      y: 0,
+      z: 15,
+      rotationY: 0,
+    };
     const duplicateRover = computeBuildPlacement({
       kind: 'lunar_rover',
       aimX: 20,
@@ -193,7 +219,7 @@ describe('Modular Base Building, 3D-Drucker Cornerstone, Starship Clearance & Te
       playerX: 14,
       playerZ: 10,
       manualRotationY: 0,
-      placedModules: [printer],
+      placedModules: [printer, roverDock],
       canAfford: true,
       roverAlreadyBuilt: true,
     });
@@ -268,7 +294,8 @@ describe('Explicit Power Cable Grid & Tech-Tier Unlocks', () => {
     expect(wired.anyOxygenated).toBe(true);
     expect(wired.poweredModuleIds).toContain('hab-1');
     expect(wired.poweredModuleIds).toContain('ref-1');
-    expect(wired.playerInBaseSupply).toBe(true);
+    // Standing near Habitat/Battery does NOT charge Optimus (only Robot Charging Dock does)
+    expect(wired.playerInBaseSupply).toBe(false);
     expect(wired.nearRefinery).toBe(true);
     expect(wired.readySettlerCapacity).toBe(4);
     expect(wired.unlockedTechTier).toBe(3);
@@ -317,7 +344,7 @@ describe('Explicit Power Cable Grid & Tech-Tier Unlocks', () => {
       sunlightFactor: 1,
     });
     expect(tier2.unlockedTechTier).toBe(2);
-    expect(tier2.playerInBaseSupply).toBe(true);
+    expect(tier2.playerInBaseSupply).toBe(false);
 
     // Cable directly from Starship power terminal is valid when within 26 m
     const toStarship = validatePowerCableConnection({
@@ -337,5 +364,249 @@ describe('Explicit Power Cable Grid & Tech-Tier Unlocks', () => {
     });
     expect(tooFar.valid).toBe(false);
     expect(tooFar.reason).toContain('Strommast');
+  });
+});
+
+describe('Direct Solar vs Battery Night Behavior, Starship Battery Ports, 3D Printer Load & Strict Charging Docks', () => {
+  it('cuts power at night for devices wired directly to Solar Panels while Battery-backed devices continue operating with readable side telemetry', () => {
+    const modules: PlacedModuleRecord[] = [
+      { id: 'sol-direct', kind: 'solar_panel', x: 12, y: 0, z: 10, rotationY: 0 },
+      { id: 'ref-direct', kind: 'regolith_refinery', x: 16, y: 0, z: 10, rotationY: 0 },
+      { id: 'bat-1', kind: 'battery_bank', x: 30, y: 0, z: 10, rotationY: 0 },
+      { id: 'ref-bat', kind: 'regolith_refinery', x: 34, y: 0, z: 10, rotationY: 0 },
+    ];
+    const cables: PowerCableRecord[] = [
+      { id: 'c1', fromId: 'sol-direct', toId: 'ref-direct' },
+      { id: 'c2', fromId: 'bat-1', toId: 'ref-bat' },
+    ];
+
+    // Daytime: Solar directly powers ref-direct; charged battery powers ref-bat
+    const day = stepBaseSimulation({
+      prevBatteryLevels: { 'bat-1': 70 },
+      modules,
+      cables,
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 1.0,
+    });
+    expect(day.poweredModuleIds).toContain('ref-direct');
+    expect(day.poweredModuleIds).toContain('ref-bat');
+
+    // Lunar Night: ref-direct immediately loses function, while ref-bat keeps working on battery charge!
+    const night = stepBaseSimulation({
+      prevBatteryLevels: day.batteryLevels,
+      modules,
+      cables,
+      playerX: 0,
+      playerZ: 0,
+      dtSec: 0.5,
+      sunlightFactor: 0.0,
+    });
+    expect(night.poweredModuleIds).not.toContain('ref-direct');
+    expect(night.poweredModuleIds).toContain('ref-bat');
+
+    // Battery side telemetry reports accurate Ladezustand (chargePercent) and Auslastung (loadPercent)
+    const batStatus = night.batteryStatuses['bat-1'];
+    expect(batStatus).toBeDefined();
+    expect(batStatus.chargePercent).toBeGreaterThan(0);
+    expect(batStatus.chargePercent).toBeLessThan(100);
+    expect(batStatus.loadPercent).toBeGreaterThan(0);
+    expect(batStatus.demandKw).toBeCloseTo(3.0, 1);
+    expect(batStatus.netKw).toBeCloseTo(-3.0, 1);
+  });
+
+  it('operates Starship as an initially charged battery with multiple cable connection ports', () => {
+    const modules: PlacedModuleRecord[] = [
+      { id: 'p1', kind: 'printer_3d', x: 14, y: 0, z: 4, rotationY: 0 },
+      { id: 'd1', kind: 'charging_dock', x: -14, y: 0, z: -4, rotationY: 0 },
+    ];
+
+    // Connecting two Starship ports to each other is invalid
+    const selfWire = validatePowerCableConnection({
+      fromId: 'starship_port_1',
+      toId: 'starship_port_2',
+      modules,
+      existingCables: [],
+    });
+    expect(selfWire.valid).toBe(false);
+
+    // Wiring two different modules to two different Starship ports shares the initially charged Starship battery
+    const cables: PowerCableRecord[] = [
+      { id: 'c1', fromId: 'starship_port_1', toId: 'p1' },
+      { id: 'c2', fromId: 'starship_port_2', toId: 'd1' },
+    ];
+
+    const nightSim = stepBaseSimulation({
+      prevBatteryLevels: {},
+      modules,
+      cables,
+      playerX: -14,
+      playerZ: -4,
+      dtSec: 0.5,
+      sunlightFactor: 0.0,
+    });
+    expect(nightSim.poweredModuleIds).toContain('p1');
+    expect(nightSim.poweredModuleIds).toContain('d1');
+    expect(nightSim.starshipBatteryStored).toBeLessThan(200);
+    expect(nightSim.starshipBatteryStored).toBeGreaterThan(190);
+    expect(nightSim.totalPowerGenKw).toBe(0);
+  });
+
+  it('draws light idle power on 3D-Drucker and spikes sharply during active production, and blocks unpowered printing', () => {
+    const printer: PlacedModuleRecord = {
+      id: 'printer-1',
+      kind: 'printer_3d',
+      x: 14,
+      y: 0,
+      z: 4,
+      rotationY: 0,
+    };
+
+    // Unpowered 3D-Drucker blocks building new modules
+    const blockedUnpowered = computeBuildPlacement({
+      kind: 'solar_panel',
+      aimX: 20,
+      aimZ: 4,
+      playerX: 16,
+      playerZ: 4,
+      manualRotationY: 0,
+      placedModules: [printer],
+      canAfford: true,
+      poweredModuleIds: [],
+    });
+    expect(blockedUnpowered.valid).toBe(false);
+    expect(blockedUnpowered.reason).toContain('Strom');
+
+    const cables: PowerCableRecord[] = [{ id: 'c1', fromId: 'starship_port_1', toId: 'printer-1' }];
+    const idleSim = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 200 },
+      modules: [printer],
+      cables,
+      playerX: 14,
+      playerZ: 4,
+      activePrinterIds: [],
+      dtSec: 0.5,
+      sunlightFactor: 0.0,
+    });
+    const activeSim = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 200 },
+      modules: [printer],
+      cables,
+      playerX: 14,
+      playerZ: 4,
+      activePrinterIds: ['printer-1'],
+      dtSec: 0.5,
+      sunlightFactor: 0.0,
+    });
+
+    expect(idleSim.totalPowerDemandKw).toBeGreaterThan(0);
+    expect(idleSim.totalPowerDemandKw).toBeLessThan(1.0);
+    expect(activeSim.totalPowerDemandKw).toBeGreaterThan(idleSim.totalPowerDemandKw * 5);
+  });
+
+  it('enforces 1x free starter Robot Dock, Rover Dock prerequisite before Rover, and strict on-pad charging for Robot and Rover', () => {
+    // 1. Free starter Robot Charging Dock can be placed immediately at game start without a 3D printer or resources
+    const freeStarterDock = computeBuildPlacement({
+      kind: 'charging_dock',
+      aimX: 14,
+      aimZ: 4,
+      playerX: 10,
+      playerZ: 4,
+      manualRotationY: 0,
+      placedModules: [],
+      canAfford: false,
+      starterRobotDockAvailable: true,
+    });
+    expect(freeStarterDock.valid).toBe(true);
+
+    // After starter dock is used, building another Robot Charging Dock requires 3D printer & high resources
+    const secondDock = computeBuildPlacement({
+      kind: 'charging_dock',
+      aimX: 14,
+      aimZ: 4,
+      playerX: 10,
+      playerZ: 4,
+      manualRotationY: 0,
+      placedModules: [],
+      canAfford: false,
+      starterRobotDockAvailable: false,
+    });
+    expect(secondDock.valid).toBe(false);
+
+    // 2. Lunar Rover cannot be built before a Rover Charging Station is built
+    const printer: PlacedModuleRecord = {
+      id: 'printer-1',
+      kind: 'printer_3d',
+      x: 14,
+      y: 0,
+      z: 4,
+      rotationY: 0,
+    };
+    const roverWithoutDock = computeBuildPlacement({
+      kind: 'lunar_rover',
+      aimX: 20,
+      aimZ: 4,
+      playerX: 15,
+      playerZ: 4,
+      manualRotationY: 0,
+      placedModules: [printer],
+      canAfford: true,
+      poweredModuleIds: ['printer-1'],
+    });
+    expect(roverWithoutDock.valid).toBe(false);
+    expect(roverWithoutDock.reason).toContain('Rover-Ladestation');
+
+    // 3. Strict on-pad charging for Robot and Rover
+    const robotDock: PlacedModuleRecord = {
+      id: 'rd-1',
+      kind: 'charging_dock',
+      x: 14,
+      y: 0,
+      z: 10,
+      rotationY: 0,
+    };
+    const roverDock: PlacedModuleRecord = {
+      id: 'rv-1',
+      kind: 'rover_charging_dock',
+      x: 22,
+      y: 0,
+      z: 10,
+      rotationY: 0,
+    };
+    const cables: PowerCableRecord[] = [
+      { id: 'c1', fromId: 'starship_port_1', toId: 'rd-1' },
+      { id: 'c2', fromId: 'rd-1', toId: 'rv-1' },
+    ];
+
+    // Directly on their respective pads -> both charge
+    const onPads = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 200 },
+      modules: [robotDock, roverDock],
+      cables,
+      playerX: 14.2,
+      playerZ: 10.3,
+      roverX: 22.5,
+      roverZ: 10.4,
+      dtSec: 0.2,
+      sunlightFactor: 0.0,
+    });
+    expect(onPads.playerInBaseSupply).toBe(true);
+    expect(onPads.roverOnChargingDock).toBe(true);
+
+    // Standing 4m off the pad (or swapped onto each other's pads) -> neither charges!
+    const offPads = stepBaseSimulation({
+      prevBatteryLevels: { [STARSHIP_NODE_ID]: 200 },
+      modules: [robotDock, roverDock],
+      cables,
+      playerX: 22.0,
+      playerZ: 10.0,
+      roverX: 14.0,
+      roverZ: 10.0,
+      dtSec: 0.2,
+      sunlightFactor: 0.0,
+    });
+    expect(offPads.playerInBaseSupply).toBe(false);
+    expect(offPads.roverOnChargingDock).toBe(false);
   });
 });

@@ -57,7 +57,7 @@ export function createInitialSuitVitals(): SuitVitals {
     suitTempC: 24.0,
     ambientTempC: 72.0,
     health: 100,
-    inSupplyZone: true,
+    inSupplyZone: false,
     incapacitated: false,
   };
 }
@@ -85,14 +85,14 @@ export function computeLunarAmbientTemp(craterDelta: number, sunlightFactor = 1.
 /**
  * Pure simulation step for the Tesla Optimus robot:
  * - Oxygen plays NO survival role (robot does not breathe).
- * - Battery energy is critical: standing idle uses minimal standby power, whereas
- *   walking, sprinting, jumping/thrusters, and mechanical drilling draw proportionally more power.
+ * - Battery energy ONLY recharges when standing directly on a powered Robot Charging Station.
+ * - Walking, sprinting, jumping/thrusters, and mechanical drilling draw proportionally more power.
  * - Extreme lunar night / crater cold increases chassis thermal heater draw.
  */
 export function stepSuitSimulation(prev: SuitVitals, ctx: SuitStepContext): SuitVitals {
   const dt = clamp(ctx.dtSec, 0, 0.25);
   const sunlight = clamp(ctx.sunlightFactor ?? 1.0, 0, 1);
-  const inSupplyZone = ctx.distanceToLander <= LANDER_SUPPLY_RADIUS || Boolean(ctx.inBaseSupply);
+  const inSupplyZone = Boolean(ctx.inBaseSupply);
   const inRover = Boolean(ctx.inRover);
   const ambientTempC = computeLunarAmbientTemp(ctx.craterDelta, sunlight);
 
@@ -113,8 +113,8 @@ export function stepSuitSimulation(prev: SuitVitals, ctx: SuitStepContext): Suit
     powerRatePerSec = 26.0 - (ctx.isMining ? 2.0 : 0);
     power = clamp(power + powerRatePerSec * dt, 0, 100);
   } else if (inRover) {
-    // Rover power bus recharges the Optimus robot while seated & shields chassis temperature
-    powerRatePerSec = 3.5;
+    // Rover cabin shields chassis temperature & eliminates walking drain, but does NOT charge the robot battery
+    powerRatePerSec = -0.04;
     power = clamp(power + powerRatePerSec * dt, 0, 100);
   } else {
     const standbyDrain = 0.07 + thermalLoad * 0.14;

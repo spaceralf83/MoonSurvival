@@ -45,6 +45,10 @@ export interface MoonSaveData {
   powerCables: PowerCableRecord[];
   /** Total stored battery energy across placed base networks. */
   baseStoredEnergy: number;
+  /** Per-battery stored energy map (kWh) keyed by module ID and 'starship_core'. */
+  batteryLevels?: Record<string, number>;
+  /** True once the single free starter Robot Charging Station has been placed. */
+  starterRobotDockUsed?: boolean;
   /** Normalized lunar day/night cycle phase in [0, 1) persisted in Schema v3+. */
   lunarCyclePhase: number;
   /** Lunar Rover position, battery, and headlight state persisted in Schema v3+. */
@@ -98,9 +102,23 @@ function sanitizePlacedModules(raw: unknown): PlacedModuleRecord[] {
       y: clampNum(rec.y, 0, -500, 5000),
       z: clampNum(rec.z, 0, -1e6, 1e6),
       rotationY: clampNum(rec.rotationY, 0, -1e4, 1e4),
+      ...(rec.isStarterFree === true ? { isStarterFree: true } : {}),
     });
   }
   return valid;
+}
+
+function sanitizeBatteryLevels(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, number> = {};
+  let hasAny = false;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k.length > 0 && k.length <= 64 && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[k] = Math.min(1e6, v);
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
 }
 
 function sanitizePowerCables(raw: unknown): PowerCableRecord[] {
@@ -172,6 +190,13 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
   const roverBuiltField =
     typeof obj.roverBuilt === 'boolean' ? { roverBuilt: obj.roverBuilt } : {};
 
+  const batteryLevels = sanitizeBatteryLevels(obj.batteryLevels);
+  const batteryLevelsField = batteryLevels ? { batteryLevels } : {};
+  const starterRobotDockUsedField =
+    typeof obj.starterRobotDockUsed === 'boolean'
+      ? { starterRobotDockUsed: obj.starterRobotDockUsed }
+      : {};
+
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     slotId: typeof obj.slotId === 'string' && obj.slotId ? obj.slotId : AUTOSAVE_SLOT_ID,
@@ -205,6 +230,8 @@ export function validateMoonSaveData(raw: unknown): MoonSaveData {
     placedModules: sanitizePlacedModules(obj.placedModules),
     powerCables: sanitizePowerCables(obj.powerCables),
     baseStoredEnergy: clampNum(obj.baseStoredEnergy, 0, 0, 1e7),
+    ...batteryLevelsField,
+    ...starterRobotDockUsedField,
     lunarCyclePhase: rawPhase,
     rover: {
       x: clampNum(rawRover.x, DEFAULT_ROVER_SPAWN.x, -1e6, 1e6),

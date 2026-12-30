@@ -172,7 +172,7 @@ export function HudOverlay({
         ? '☾'
         : '◐';
 
-  const chargingNow = suit.inSupplyZone || inRover;
+  const chargingNow = suit.inSupplyZone;
   const powerRateText =
     suit.powerRatePerSec > 0.1
       ? `+${suit.powerRatePerSec.toFixed(1)}%/s`
@@ -408,11 +408,9 @@ export function HudOverlay({
                 </strong>
               </span>
               {suit.inSupplyZone ? (
-                <span class="font-medium text-emerald-400">
-                  ⚡ {base.playerInBaseSupply ? 'BASIS' : 'STARSHIP'}
-                </span>
+                <span class="font-medium text-emerald-400">⚡ LADESTATION</span>
               ) : inRover ? (
-                <span class="font-medium text-emerald-400">⚡ ROVER BUS</span>
+                <span class="font-medium text-sky-300">ROVER-KABINE</span>
               ) : inColdCrater ? (
                 <span class="font-medium text-sky-300">❄ KALTKRATER</span>
               ) : suit.power < 8 ? (
@@ -423,53 +421,81 @@ export function HudOverlay({
             </div>
           </div>
 
-          {/* Starlink / Powerwall-style Base Microgrid Telemetry */}
-          {base.totalModules > 0 && (
-            <div class="spx-panel rounded-lg px-3 py-2 text-[10px] space-y-1.5">
-              <div class="flex items-center justify-between gap-2 border-b border-white/8 pb-1">
-                <span class="spx-label">
-                  MICROGRID · {base.totalModules} MOD · {base.totalCables} KABEL
-                </span>
-                <span
-                  class={`font-semibold tracking-wider uppercase ${
-                    base.anyPowered ? 'text-emerald-400' : 'text-red-400'
-                  }`}
-                >
-                  {base.anyPowered ? 'ONLINE' : 'OFFLINE'}
-                </span>
-              </div>
-              <div class="flex items-center justify-between gap-2 text-zinc-300 spx-num">
-                <span>
-                  GEN <strong class="text-white">+{base.totalPowerGenKw.toFixed(1)}</strong> / LOAD{' '}
-                  <strong class="text-white">-{base.totalPowerDemandKw.toFixed(1)}</strong> kW
-                </span>
-                <span class="text-emerald-400">
-                  {base.totalBatteryCapacity > 0 ? `PACK ${base.batteryPercent}%` : 'NO PACK'}
-                </span>
-              </div>
-              <div class="flex items-center justify-between gap-2 text-zinc-400">
-                <span class="uppercase tracking-wider">TIER {base.unlockedTechTier}/3</span>
-                {base.totalSettlerCapacity > 0 ? (
-                  <span class={base.readySettlerCapacity > 0 ? 'text-white' : 'text-amber-400'}>
-                    CREW {base.readySettlerCapacity}/{base.totalSettlerCapacity} · O₂{' '}
-                    {base.anyOxygenated ? 'OK' : 'LOW'}
-                  </span>
-                ) : (
-                  <span class="uppercase tracking-wider text-zinc-300">
-                    {base.nearRefinery
-                      ? '● RAFFINERIE'
-                      : base.nearCraftingStation
-                        ? '● FABRIK'
-                        : base.nearIcePlant
-                          ? '● EISWERK'
-                          : base.near3DPrinter
-                            ? '● 3D-DRUCKER'
-                            : 'BAUEN [B]'}
-                  </span>
-                )}
-              </div>
+          {/* Starlink / Powerwall-style Base Microgrid & Starship Battery Telemetry */}
+          <div class="spx-panel rounded-lg px-3 py-2 text-[10px] space-y-1.5">
+            <div class="flex items-center justify-between gap-2 border-b border-white/8 pb-1">
+              <span class="spx-label">
+                {base.totalModules > 0
+                  ? `MICROGRID · ${base.totalModules} MOD · ${base.totalCables} KABEL`
+                  : 'STARSHIP AKKU · 4 PORTS'}
+              </span>
+              <span
+                class={`font-semibold tracking-wider uppercase ${
+                  base.totalModules > 0
+                    ? base.anyPowered
+                      ? 'text-emerald-400'
+                      : 'text-red-400'
+                    : base.starshipBatteryPercent > 0
+                      ? 'text-emerald-400'
+                      : 'text-red-400'
+                }`}
+              >
+                {base.totalModules > 0
+                  ? base.anyPowered
+                    ? 'ONLINE'
+                    : 'OFFLINE'
+                  : `${base.starshipBatteryPercent}%`}
+              </span>
             </div>
-          )}
+            <div class="flex items-center justify-between gap-2 text-zinc-300 spx-num">
+              <span>
+                STARSHIP{' '}
+                <strong
+                  class={base.starshipBatteryPercent <= 20 ? 'text-red-400' : 'text-emerald-400'}
+                >
+                  {base.starshipBatteryPercent}%
+                </strong>{' '}
+                ({base.starshipBatteryStored.toFixed(0)}/{base.starshipBatteryCapacity} kWh)
+              </span>
+            </div>
+            {base.totalModules > 0 && (
+              <>
+                <div class="flex items-center justify-between gap-2 text-zinc-300 spx-num">
+                  <span>
+                    GEN <strong class="text-white">+{base.totalPowerGenKw.toFixed(1)}</strong> /
+                    LOAD{' '}
+                    <strong class="text-white">-{base.totalPowerDemandKw.toFixed(1)}</strong> kW
+                  </span>
+                  <span class="text-emerald-400">
+                    {base.totalBatteryCapacity > 0 ? `PACK ${base.batteryPercent}%` : 'NO PACK'}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-2 text-zinc-400">
+                  <span class="uppercase tracking-wider">TIER {base.unlockedTechTier}/3</span>
+                  {base.totalSettlerCapacity > 0 ? (
+                    <span class={base.readySettlerCapacity > 0 ? 'text-white' : 'text-amber-400'}>
+                      CREW {base.readySettlerCapacity}/{base.totalSettlerCapacity} · O₂{' '}
+                      {base.anyOxygenated ? 'OK' : 'LOW'}
+                    </span>
+                  ) : (
+                    <span class="uppercase tracking-wider text-zinc-300">
+                      {base.activePrinterIds.length > 0
+                        ? '● 3D-DRUCK AKTIV'
+                        : base.nearRefinery
+                          ? '● RAFFINERIE'
+                          : base.nearCraftingStation
+                            ? '● FABRIK'
+                            : base.nearIcePlant
+                              ? '● EISWERK'
+                              : base.near3DPrinter
+                                ? '● 3D-DRUCKER'
+                                : 'BAUEN [B]'}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Center: Crew Dragon Flight & Lunar Orbital Telemetry Tape */}

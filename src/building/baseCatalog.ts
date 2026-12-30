@@ -42,6 +42,7 @@ export type ModuleKind =
   | 'battery_bank'
   | 'power_pylon'
   | 'charging_dock'
+  | 'rover_charging_dock'
   | 'lunar_rover'
   // Tier 2: Industrial Processing & Factories
   | 'regolith_refinery'
@@ -78,8 +79,10 @@ export interface ModuleDefinition {
   terminalHeight: number;
   /** Power produced in kW under full lunar sunlight (0 if not a generator). */
   powerGenKw: number;
-  /** Continuous power consumed in kW when active. */
+  /** Continuous power consumed in kW when idle / active. */
   powerDemandKw: number;
+  /** Elevated power consumed in kW during active production (e.g. 3D printer printing). */
+  activePowerDemandKw?: number;
   /** Stored energy capacity in kWh-equivalent units (battery banks). */
   batteryCapacity: number;
   /** O2 generated per second into the local base network (for Tier 3 human habitats). */
@@ -88,8 +91,10 @@ export interface ModuleDefinition {
   o2DemandRate: number;
   /** Human settler housing capacity provided when powered & oxygenated. */
   settlerCapacity: number;
-  /** True when standing near this powered module rapidly recharges the Optimus robot. */
+  /** True when standing directly on this powered module recharges the Optimus robot. */
   providesRobotCharging: boolean;
+  /** True when parking the Lunar Rover directly on this powered module recharges the Rover. */
+  providesRoverCharging?: boolean;
   /** Legacy flag: true for pressurized human habitats / airlocks. */
   providesLifeSupport: boolean;
   /** True when standing near this powered module unlocks Refinery recipes (alloy & ore). */
@@ -111,6 +116,8 @@ export interface PlacedModuleRecord {
   y: number;
   z: number;
   rotationY: number;
+  /** True for the single free initial Robot Charging Station placed at game start. */
+  isStarterFree?: boolean;
 }
 
 export const MODULE_ORDER: readonly ModuleKind[] = [
@@ -121,6 +128,7 @@ export const MODULE_ORDER: readonly ModuleKind[] = [
   'battery_bank',
   'power_pylon',
   'charging_dock',
+  'rover_charging_dock',
   'lunar_rover',
   // Tier 2
   'regolith_refinery',
@@ -143,6 +151,7 @@ export const MODULES_BY_TIER: Record<TechTier, readonly ModuleKind[]> = {
     'battery_bank',
     'power_pylon',
     'charging_dock',
+    'rover_charging_dock',
     'lunar_rover',
   ],
   2: ['regolith_refinery', 'crafting_station', 'ice_extractor'],
@@ -158,12 +167,13 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     shortLabel: '3D-Drucker',
     hotkey: '1',
     description:
-      'Grundstein der Mondbasis. Muss zuerst platziert werden – alle weiteren Module, Stromkabel & der Rover können nur in seiner direkten Nähe (18 m) gebaut werden.',
+      'Grundstein der Mondbasis (-0,5 kW Leerlauf, -5,5 kW beim Drucken). Benötigt Strom (z. B. vom Starship oder Solar/Akku) – alle weiteren Module & der Rover können nur in seiner Nähe (18 m) gedruckt werden.',
     size: { x: 2.8, y: 2.7, z: 2.8 },
     footprintRadius: 1.55,
     terminalHeight: 2.55,
     powerGenKw: 0,
-    powerDemandKw: 0,
+    powerDemandKw: 0.5,
+    activePowerDemandKw: 5.5,
     batteryCapacity: 0,
     o2GenRate: 0,
     o2DemandRate: 0,
@@ -233,7 +243,7 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     shortLabel: 'Akku',
     hotkey: '4',
     description:
-      'Speichert 140 kWh für die Mondnacht. Per Stromkabel an Solar-Arrays & Verbraucher anschließen.',
+      'Speichert 140 kWh für die Mondnacht. Ladezustand & Auslastung sind an der Seite ablesbar. Per Stromkabel an Solar-Arrays & Verbraucher anschließen.',
     size: { x: 2.2, y: 1.8, z: 1.6 },
     footprintRadius: 1.25,
     terminalHeight: 1.75,
@@ -243,7 +253,7 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     o2GenRate: 0,
     o2DemandRate: 0,
     settlerCapacity: 0,
-    providesRobotCharging: true,
+    providesRobotCharging: false,
     providesLifeSupport: false,
     providesRefinery: false,
     providesCrafting: false,
@@ -280,35 +290,62 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     kind: 'charging_dock',
     tier: 1,
     name: 'Roboter-Ladestation',
-    shortLabel: 'Ladepad',
+    shortLabel: 'Roboter-Dock',
     hotkey: '6',
     description:
-      'Schnelllade- & Diagnose-Dock für den Optimus-Roboter und den Mond-Rover (-1,2 kW).',
+      'Ladepad für den Optimus-Roboter (-1,2 kW). 1× direkt nach Spielstart kostenlos aufstellbar, danach hoher Ressourcenaufwand. Lädt den Roboter nur direkt auf der Plattform bei Stromversorgung.',
     size: { x: 2.8, y: 2.3, z: 2.8 },
     footprintRadius: 1.55,
     terminalHeight: 2.25,
     powerGenKw: 0,
     powerDemandKw: 1.2,
-    batteryCapacity: 25,
+    batteryCapacity: 0,
     o2GenRate: 0,
     o2DemandRate: 0,
     settlerCapacity: 0,
     providesRobotCharging: true,
+    providesRoverCharging: false,
     providesLifeSupport: false,
     providesRefinery: false,
     providesCrafting: false,
     providesIcePlant: false,
     sockets: [],
-    cost: { ore: 2, regolith: 2 },
+    cost: { ore: 7, regolith: 6 },
+  },
+  rover_charging_dock: {
+    kind: 'rover_charging_dock',
+    tier: 1,
+    name: 'Rover-Ladestation',
+    shortLabel: 'Rover-Dock',
+    hotkey: '7',
+    description:
+      'Hochleistungs-Ladestation für das Mondfahrzeug (-2,5 kW). Muss vor dem Bau des Mond-Rovers errichtet und ans Stromnetz angeschlossen werden. Lädt den Rover nur direkt auf dem Pad.',
+    size: { x: 4.4, y: 2.6, z: 5.2 },
+    footprintRadius: 2.75,
+    terminalHeight: 2.55,
+    powerGenKw: 0,
+    powerDemandKw: 2.5,
+    batteryCapacity: 0,
+    o2GenRate: 0,
+    o2DemandRate: 0,
+    settlerCapacity: 0,
+    providesRobotCharging: false,
+    providesRoverCharging: true,
+    providesLifeSupport: false,
+    providesRefinery: false,
+    providesCrafting: false,
+    providesIcePlant: false,
+    sockets: [],
+    cost: { ore: 8, regolith: 8 },
   },
   lunar_rover: {
     kind: 'lunar_rover',
     tier: 1,
     name: 'Mond-Rover',
     shortLabel: 'Rover',
-    hotkey: '7',
+    hotkey: '8',
     description:
-      '4×4 Erkundungs-Rover mit LED-Scheinwerfern, Solar-Ladedach & Tesla-Navigationskarte (Einsteigen mit Taste V).',
+      '4×4 Erkundungs-Rover mit LED-Scheinwerfern & Tesla-Navigationskarte (Taste V). Benötigt vorher eine gebaute Rover-Ladestation und lädt nur direkt darauf.',
     size: { x: 2.1, y: 1.5, z: 3.1 },
     footprintRadius: 1.9,
     terminalHeight: 1.2,
@@ -414,11 +451,11 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     terminalHeight: 2.55,
     powerGenKw: 0,
     powerDemandKw: 0.8,
-    batteryCapacity: 5,
+    batteryCapacity: 0,
     o2GenRate: 0,
     o2DemandRate: 0.5,
     settlerCapacity: 0,
-    providesRobotCharging: true,
+    providesRobotCharging: false,
     providesLifeSupport: true,
     providesRefinery: false,
     providesCrafting: false,
@@ -441,11 +478,11 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     terminalHeight: 3.1,
     powerGenKw: 0,
     powerDemandKw: 2.0,
-    batteryCapacity: 15,
+    batteryCapacity: 0,
     o2GenRate: 0,
     o2DemandRate: 1.2,
     settlerCapacity: 4,
-    providesRobotCharging: true,
+    providesRobotCharging: false,
     providesLifeSupport: true,
     providesRefinery: false,
     providesCrafting: false,
@@ -470,11 +507,11 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     terminalHeight: 2.6,
     powerGenKw: 0,
     powerDemandKw: 3.0,
-    batteryCapacity: 25,
+    batteryCapacity: 0,
     o2GenRate: 0,
     o2DemandRate: 1.8,
     settlerCapacity: 8,
-    providesRobotCharging: true,
+    providesRobotCharging: false,
     providesLifeSupport: true,
     providesRefinery: false,
     providesCrafting: false,
@@ -550,11 +587,11 @@ export const MODULE_CATALOG: Record<ModuleKind, ModuleDefinition> = {
     terminalHeight: 3.15,
     powerGenKw: 0,
     powerDemandKw: 3.2,
-    batteryCapacity: 10,
+    batteryCapacity: 0,
     o2GenRate: 0,
     o2DemandRate: 1.0,
     settlerCapacity: 2,
-    providesRobotCharging: true,
+    providesRobotCharging: false,
     providesLifeSupport: true,
     providesRefinery: false,
     providesCrafting: false,

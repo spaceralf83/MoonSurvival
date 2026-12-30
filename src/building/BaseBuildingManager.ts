@@ -7,11 +7,12 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
 import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
 
 import { DEFAULT_WORLD_SEED } from '../terrain/lunarHeightmap';
-import { STARSHIP_NODE_ID } from '../world/StarshipBase';
+import { isStarshipNodeId, STARSHIP_NODE_ID } from '../world/StarshipBase';
 import {
   MODULE_CATALOG,
   type ModuleKind,
@@ -29,8 +30,15 @@ import {
   canonicalCableKey,
   validatePowerCableConnection,
   type BaseLink,
+  type BatteryNodeStatus,
   type PowerCableRecord,
 } from './baseSimulation';
+
+interface BatteryDisplayHandle {
+  texture: DynamicTexture;
+  material: StandardMaterial;
+  lastKey: string;
+}
 
 interface BuiltModuleVisual {
   record: PlacedModuleRecord;
@@ -39,6 +47,108 @@ interface BuiltModuleVisual {
   aggregate: PhysicsAggregate;
   shadowMeshes: Mesh[];
   statusBeacon: Mesh;
+  printerBeam?: Mesh;
+  batteryDisplay?: BatteryDisplayHandle;
+}
+
+/**
+ * Draws the live charge level (Ladezustand) & load utilization (Auslastung) onto a battery's side display.
+ */
+function renderBatterySideDisplay(
+  texture: DynamicTexture,
+  status: BatteryNodeStatus | undefined,
+): void {
+  const ctx = texture.getContext() as unknown as CanvasRenderingContext2D;
+  const w = 512;
+  const h = 256;
+
+  // Dark SpaceX/Tesla instrument panel background
+  ctx.fillStyle = '#090d16';
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer frame border
+  const chargePct = status ? Math.max(0, Math.min(100, status.chargePercent)) : 0;
+  const loadPct = status ? Math.max(0, Math.min(100, status.loadPercent)) : 0;
+  const stored = status ? status.stored : 0;
+  const capacity = status ? status.capacity : 140;
+  const netKw = status ? status.netKw : 0;
+  const demandKw = status ? status.demandKw : 0;
+  const powered = status ? status.powered : false;
+
+  const chargeColor =
+    chargePct <= 20 ? '#ef4444' : chargePct <= 45 ? '#f59e0b' : '#22c55e';
+  const loadColor =
+    loadPct >= 90 ? '#ef4444' : loadPct >= 65 ? '#f59e0b' : '#38bdf8';
+
+  ctx.strokeStyle = powered ? '#334155' : '#7f1d1d';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, w - 16, h - 16);
+
+  // Header row
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText('AKKU-SPEICHER', 26, 40);
+
+  const stateLabel =
+    netKw > 0.05
+      ? `LADEN +${netKw.toFixed(1)} kW`
+      : netKw < -0.05
+        ? `ENTLADEN ${netKw.toFixed(1)} kW`
+        : powered
+          ? 'BEREIT'
+          : 'LEER / OFFLINE';
+  ctx.fillStyle =
+    netKw > 0.05 ? '#34d399' : netKw < -0.05 ? '#fbbf24' : powered ? '#38bdf8' : '#f87171';
+  ctx.font = 'bold 20px monospace';
+  const stateW = ctx.measureText(stateLabel).width;
+  ctx.fillText(stateLabel, w - 26 - stateW, 40);
+
+  // Divider
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(24, 52, w - 48, 2);
+
+  // Section 1: LADEZUSTAND (Charge Level)
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText('LADEZUSTAND', 26, 84);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px monospace';
+  const pctText = `${chargePct}%`;
+  ctx.fillText(pctText, 26, 124);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 20px monospace';
+  const kwhText = `${stored.toFixed(1)} / ${capacity} kWh`;
+  const kwhW = ctx.measureText(kwhText).width;
+  ctx.fillText(kwhText, w - 26 - kwhW, 120);
+
+  // Charge progress bar
+  const barX = 26;
+  const barW = w - 52;
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(barX, 134, barW, 24);
+  ctx.fillStyle = chargeColor;
+  ctx.fillRect(barX + 2, 136, Math.max(0, (barW - 4) * (chargePct / 100)), 20);
+
+  // Section 2: AUSLASTUNG (Load / Utilization)
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText('AUSLASTUNG', 26, 190);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 24px monospace';
+  const loadText = `${loadPct}% (${demandKw.toFixed(1)} kW)`;
+  const loadW = ctx.measureText(loadText).width;
+  ctx.fillText(loadText, w - 26 - loadW, 190);
+
+  // Load progress bar
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(barX, 204, barW, 24);
+  ctx.fillStyle = loadColor;
+  ctx.fillRect(barX + 2, 206, Math.max(0, (barW - 4) * (loadPct / 100)), 20);
+
+  texture.update(true);
 }
 
 /**
@@ -63,7 +173,8 @@ function buildCatenaryPath(start: Vector3, end: Vector3, segments = 12): Vector3
 
 /**
  * Manages 3D lunar base construction & explicit power cable infrastructure:
- * - Multi-part procedural PBR meshes for all Tech Tier 1–3 modules (including 3D-Drucker & Rover ghost)
+ * - Multi-part procedural PBR meshes for all Tech Tier 1–3 modules (including 3D-Drucker, Rover Dock & Rover ghost)
+ * - Live side-mounted charge & load displays on every Battery Bank
  * - Per-module live power status beacons & power terminal insulator rings
  * - Translucent snapping ghost preview + 3D-Drucker build-zone rings + Static Havok Physics V2 colliders
  * - Player-drawn sagging catenary 3D power cables + live wiring preview cable
@@ -73,7 +184,8 @@ export class BaseBuildingManager {
   private readonly seed: number;
   private readonly built = new Map<string, BuiltModuleVisual>();
   private readonly cables = new Map<string, PowerCableRecord>();
-  private starshipTerminalPos = new Vector3(4.35, 1.85, 1.4);
+  private starshipTerminalPos = new Vector3(7.9, 1.85, 2.5);
+  private starshipTerminalPositions: Record<string, Vector3> = {};
   private starshipGroundY = 0;
 
   // Shared PBR & emissive materials
@@ -184,14 +296,26 @@ export class BaseBuildingManager {
     this.ghostInvalidMat.disableLighting = true;
   }
 
-  public setStarshipAnchor(terminalPosition: Vector3, groundY: number): void {
+  public setStarshipAnchor(
+    terminalPosition: Vector3,
+    groundY: number,
+    terminalPositions?: Record<string, Vector3>,
+  ): void {
     this.starshipTerminalPos.copyFrom(terminalPosition);
     this.starshipGroundY = groundY;
+    this.starshipTerminalPositions = {};
+    if (terminalPositions) {
+      for (const [id, pos] of Object.entries(terminalPositions)) {
+        this.starshipTerminalPositions[id] = pos.clone();
+      }
+    }
+    this.starshipTerminalPositions[STARSHIP_NODE_ID] = terminalPosition.clone();
   }
 
   /**
    * Builds a composite multi-part lunar module mesh hierarchy anchored at local Y=0 (ground level),
-   * including a universal power terminal insulator ring and live status beacon LED.
+   * including a universal power terminal insulator ring, live status beacon LED,
+   * and side-mounted DynamicTexture telemetry displays on Battery Banks.
    */
   private buildModuleGeometry(
     kind: ModuleKind,
@@ -201,10 +325,14 @@ export class BaseBuildingManager {
     root: TransformNode;
     meshes: Mesh[];
     statusBeacon: Mesh;
+    printerBeam?: Mesh;
+    batteryDisplay?: BatteryDisplayHandle;
   } {
     const root = new TransformNode(`${namePrefix}_root`, this.scene);
     const meshes: Mesh[] = [];
     const def = MODULE_CATALOG[kind];
+    let printerBeam: Mesh | undefined;
+    let batteryDisplay: BatteryDisplayHandle | undefined;
 
     const attach = (mesh: Mesh, mat: PBRMaterial | StandardMaterial): Mesh => {
       mesh.parent = root;
@@ -299,6 +427,7 @@ export class BaseBuildingManager {
       );
       beam.position.set(0, 0.75, 0.15);
       attach(beam, this.cyanGlowMat);
+      printerBeam = beam;
 
       // Side Regolith material hopper
       const hopper = MeshBuilder.CreateCylinder(
@@ -397,23 +526,66 @@ export class BaseBuildingManager {
       skid.position.y = 0.125;
       attach(skid, this.hullDarkMat);
 
-      for (const ox of [-0.55, 0.55]) {
-        const cell = MeshBuilder.CreateCylinder(
-          `${namePrefix}_cell_${ox}`,
-          { diameter: 0.88, height: 1.5, tessellation: 12 },
-          this.scene,
-        );
-        cell.position.set(ox, 1.0, 0);
-        attach(cell, this.copperAccentMat);
-      }
-
-      const bar = MeshBuilder.CreateBox(
-        `${namePrefix}_bar`,
-        { width: 1.8, height: 0.16, depth: 0.96 },
+      // Megapack-style armored enclosure with flat side panels for live charge & load displays
+      const cabinet = MeshBuilder.CreateBox(
+        `${namePrefix}_cabinet`,
+        { width: 2.02, height: 1.38, depth: 1.38 },
         this.scene,
       );
-      bar.position.y = 1.55;
-      attach(bar, this.amberGlowMat);
+      cabinet.position.y = 0.94;
+      attach(cabinet, this.hullWhiteMat);
+
+      for (const ox of [-0.94, 0.94]) {
+        const rib = MeshBuilder.CreateBox(
+          `${namePrefix}_rib_${ox}`,
+          { width: 0.14, height: 1.42, depth: 1.44 },
+          this.scene,
+        );
+        rib.position.set(ox, 0.94, 0);
+        attach(rib, this.copperAccentMat);
+      }
+
+      const topCap = MeshBuilder.CreateBox(
+        `${namePrefix}_topCap`,
+        { width: 1.9, height: 0.14, depth: 1.26 },
+        this.scene,
+      );
+      topCap.position.y = 1.66;
+      attach(topCap, this.hullDarkMat);
+
+      if (!isGhost) {
+        const tex = new DynamicTexture(
+          `${namePrefix}_batDispTex`,
+          { width: 512, height: 256 },
+          this.scene,
+          true,
+        );
+        const dispMat = new StandardMaterial(`${namePrefix}_batDispMat`, this.scene);
+        dispMat.emissiveTexture = tex;
+        dispMat.diffuseColor = Color3.Black();
+        dispMat.specularColor = Color3.Black();
+        dispMat.disableLighting = true;
+        renderBatterySideDisplay(tex, undefined);
+
+        batteryDisplay = {
+          texture: tex,
+          material: dispMat,
+          lastKey: '',
+        };
+
+        // Mount readable telemetry display screens on BOTH long sides (+Z and -Z) of the battery
+        for (const side of [1, -1]) {
+          const panel = MeshBuilder.CreatePlane(
+            `${namePrefix}_disp_${side}`,
+            { width: 1.68, height: 0.86 },
+            this.scene,
+          );
+          panel.position.set(0, 0.96, side * 0.705);
+          // Babylon Plane front face points toward -Z by default; flip +Z panel so text reads left-to-right
+          panel.rotation.y = side > 0 ? Math.PI : 0;
+          attach(panel, dispMat);
+        }
+      }
     } else if (kind === 'power_pylon') {
       const base = MeshBuilder.CreateCylinder(
         `${namePrefix}_base`,
@@ -461,7 +633,7 @@ export class BaseBuildingManager {
           { width: 0.22, height: 2.1, depth: 0.28 },
           this.scene,
         );
-        pillar.position.set(ox, 1.15, -0.5);
+        pillar.position.set(ox, 1.15, -0.95);
         attach(pillar, this.hullWhiteMat);
       }
 
@@ -470,8 +642,64 @@ export class BaseBuildingManager {
         { width: 2.35, height: 0.26, depth: 0.42 },
         this.scene,
       );
-      arch.position.set(0, 2.2, -0.5);
+      arch.position.set(0, 2.2, -0.95);
       attach(arch, this.hullDarkMat);
+    } else if (kind === 'rover_charging_dock') {
+      // Wide drive-on inductive charging pad for the 4x4 Lunar Rover
+      const deck = MeshBuilder.CreateBox(
+        `${namePrefix}_deck`,
+        { width: 4.2, height: 0.22, depth: 5.0 },
+        this.scene,
+      );
+      deck.position.y = 0.11;
+      attach(deck, this.hullDarkMat);
+
+      // Glowing left & right wheel guide strips
+      for (const ox of [-1.75, 1.75]) {
+        const strip = MeshBuilder.CreateBox(
+          `${namePrefix}_strip_${ox}`,
+          { width: 0.16, height: 0.08, depth: 4.5 },
+          this.scene,
+        );
+        strip.position.set(ox, 0.24, 0.1);
+        attach(strip, this.cyanGlowMat);
+      }
+
+      // Central inductive charging coil ring embedded in pad
+      const coilRing = MeshBuilder.CreateTorus(
+        `${namePrefix}_coil`,
+        { diameter: 2.4, thickness: 0.09, tessellation: 24 },
+        this.scene,
+      );
+      coilRing.position.set(0, 0.25, 0.2);
+      attach(coilRing, this.emeraldGlowMat);
+
+      // Rear high-power charging gantry arch (clear drive-in from +Z)
+      for (const ox of [-1.85, 1.85]) {
+        const post = MeshBuilder.CreateBox(
+          `${namePrefix}_post_${ox}`,
+          { width: 0.28, height: 2.4, depth: 0.34 },
+          this.scene,
+        );
+        post.position.set(ox, 1.3, -2.25);
+        attach(post, this.hullWhiteMat);
+      }
+
+      const gantry = MeshBuilder.CreateBox(
+        `${namePrefix}_gantry`,
+        { width: 4.1, height: 0.32, depth: 0.48 },
+        this.scene,
+      );
+      gantry.position.set(0, 2.45, -2.25);
+      attach(gantry, this.hullDarkMat);
+
+      const chargeBar = MeshBuilder.CreateBox(
+        `${namePrefix}_chargeBar`,
+        { width: 2.6, height: 0.14, depth: 0.12 },
+        this.scene,
+      );
+      chargeBar.position.set(0, 2.45, -1.98);
+      attach(chargeBar, this.amberGlowMat);
     } else if (kind === 'regolith_refinery') {
       const deck = MeshBuilder.CreateBox(
         `${namePrefix}_deck`,
@@ -811,7 +1039,7 @@ export class BaseBuildingManager {
     statusBeacon.position.set(0, def.terminalHeight + 0.14, 0);
     attach(statusBeacon, this.unpoweredRedMat);
 
-    return { root, meshes, statusBeacon };
+    return { root, meshes, statusBeacon, printerBeam, batteryDisplay };
   }
 
   private ensureGhost(kind: ModuleKind): void {
@@ -852,6 +1080,8 @@ export class BaseBuildingManager {
     canAfford: boolean;
     tierUnlocked: boolean;
     roverAlreadyBuilt?: boolean;
+    poweredModuleIds?: readonly string[];
+    starterRobotDockAvailable?: boolean;
   }): PlacementCandidate | null {
     if (!params.active) {
       this.hideGhost();
@@ -878,6 +1108,8 @@ export class BaseBuildingManager {
       canAfford: params.canAfford,
       tierUnlocked: params.tierUnlocked,
       roverAlreadyBuilt: params.roverAlreadyBuilt,
+      poweredModuleIds: params.poweredModuleIds,
+      starterRobotDockAvailable: params.starterRobotDockAvailable,
       seed: this.seed,
     });
 
@@ -902,6 +1134,7 @@ export class BaseBuildingManager {
       y: record.y,
       z: record.z,
       rotationY: record.rotationY,
+      ...(record.isStarterFree ? { isStarterFree: true } : {}),
     };
 
     const def = MODULE_CATALOG[fullRecord.kind];
@@ -909,12 +1142,17 @@ export class BaseBuildingManager {
     built.root.position.set(fullRecord.x, fullRecord.y, fullRecord.z);
     built.root.rotation.y = fullRecord.rotationY;
 
+    // Charging pads use a low drive-on / walk-on slab collider so Optimus and the Rover can stand/park directly on them
+    const isDriveOnDock =
+      fullRecord.kind === 'charging_dock' || fullRecord.kind === 'rover_charging_dock';
+    const colHeight = isDriveOnDock ? 0.24 : def.size.y;
+
     const colliderMesh = MeshBuilder.CreateBox(
       `${id}_col`,
-      { width: def.size.x, height: def.size.y, depth: def.size.z },
+      { width: def.size.x, height: colHeight, depth: def.size.z },
       this.scene,
     );
-    colliderMesh.position.set(fullRecord.x, fullRecord.y + def.size.y * 0.5, fullRecord.z);
+    colliderMesh.position.set(fullRecord.x, fullRecord.y + colHeight * 0.5, fullRecord.z);
     colliderMesh.rotation.y = fullRecord.rotationY;
     colliderMesh.isVisible = false;
     colliderMesh.isPickable = false;
@@ -940,6 +1178,8 @@ export class BaseBuildingManager {
       aggregate,
       shadowMeshes: built.meshes,
       statusBeacon: built.statusBeacon,
+      printerBeam: built.printerBeam,
+      batteryDisplay: built.batteryDisplay,
     });
 
     return fullRecord;
@@ -954,6 +1194,10 @@ export class BaseBuildingManager {
     for (const m of item.shadowMeshes) {
       this.shadowGenerator?.removeShadowCaster(m, false);
       m.dispose();
+    }
+    if (item.batteryDisplay) {
+      item.batteryDisplay.texture.dispose();
+      item.batteryDisplay.material.dispose();
     }
     item.root.dispose();
     this.built.delete(id);
@@ -972,12 +1216,14 @@ export class BaseBuildingManager {
       this.getRecords(),
       this.starshipGroundY,
       18,
+      this.starshipTerminalPositions,
     );
   }
 
   public getTerminalPosition(nodeId: string): Vector3 | null {
-    if (nodeId === STARSHIP_NODE_ID) {
-      return this.starshipTerminalPos.clone();
+    if (isStarshipNodeId(nodeId)) {
+      const portPos = this.starshipTerminalPositions[nodeId];
+      return (portPos ?? this.starshipTerminalPos).clone();
     }
     const item = this.built.get(nodeId);
     if (!item) return null;
@@ -986,7 +1232,7 @@ export class BaseBuildingManager {
   }
 
   /**
-   * Adds an explicit player-drawn power cable between two terminals (modules or Starship).
+   * Adds an explicit player-drawn power cable between two terminals (modules or Starship ports).
    */
   public addCable(
     fromId: string,
@@ -1032,9 +1278,9 @@ export class BaseBuildingManager {
     this.cables.clear();
     for (const cab of records) {
       if (!cab.fromId || !cab.toId || cab.fromId === cab.toId) continue;
-      // Only restore cables whose endpoints exist (Starship or placed module)
-      const validFrom = cab.fromId === STARSHIP_NODE_ID || this.built.has(cab.fromId);
-      const validTo = cab.toId === STARSHIP_NODE_ID || this.built.has(cab.toId);
+      // Only restore cables whose endpoints exist (Starship port or placed module)
+      const validFrom = isStarshipNodeId(cab.fromId) || this.built.has(cab.fromId);
+      const validTo = isStarshipNodeId(cab.toId) || this.built.has(cab.toId);
       if (validFrom && validTo) {
         this.cables.set(canonicalCableKey(cab.fromId, cab.toId), {
           id: cab.id || `cab_${this.cableCounter++}`,
@@ -1072,11 +1318,30 @@ export class BaseBuildingManager {
   }
 
   /**
-   * Rebuilds sagging 3D catenary power cables and updates per-module power status beacon LEDs.
+   * Updates the side-mounted 3D charge level & load utilization displays on all placed Battery Banks.
+   */
+  public updateBatteryDisplays(batteryStatuses: Readonly<Record<string, BatteryNodeStatus>>): void {
+    for (const [id, visual] of this.built.entries()) {
+      const disp = visual.batteryDisplay;
+      if (!disp) continue;
+      const status = batteryStatuses[id];
+      const key = status
+        ? `${status.chargePercent}|${status.loadPercent}|${status.netKw}|${status.demandKw}|${status.powered ? 1 : 0}`
+        : 'empty';
+      if (key === disp.lastKey) continue;
+      disp.lastKey = key;
+      renderBatterySideDisplay(disp.texture, status);
+    }
+  }
+
+  /**
+   * Rebuilds sagging 3D catenary power cables and updates per-module power status beacon LEDs
+   * as well as 3D-Drucker idle/active laser sintering beam visuals.
    */
   public syncConduitLinks(
     links: readonly BaseLink[],
     poweredModuleIds: readonly string[],
+    activePrinterIds: readonly string[] = [],
   ): void {
     for (const pipe of this.conduitMeshes) {
       pipe.dispose();
@@ -1084,11 +1349,24 @@ export class BaseBuildingManager {
     this.conduitMeshes = [];
 
     const poweredSet = new Set(poweredModuleIds);
+    const activePrinterSet = new Set(activePrinterIds);
     for (const [id, visual] of this.built.entries()) {
+      const isPowered = poweredSet.has(id);
       if (visual.record.kind === 'printer_3d') {
-        visual.statusBeacon.material = this.cyanGlowMat;
+        const isPrinting = isPowered && activePrinterSet.has(id);
+        visual.statusBeacon.material = !isPowered
+          ? this.unpoweredRedMat
+          : isPrinting
+            ? this.amberGlowMat
+            : this.emeraldGlowMat;
+        if (visual.printerBeam) {
+          visual.printerBeam.isVisible = isPowered;
+          if (isPowered) {
+            visual.printerBeam.material = isPrinting ? this.amberGlowMat : this.cyanGlowMat;
+          }
+        }
       } else {
-        visual.statusBeacon.material = poweredSet.has(id)
+        visual.statusBeacon.material = isPowered
           ? this.emeraldGlowMat
           : this.unpoweredRedMat;
       }

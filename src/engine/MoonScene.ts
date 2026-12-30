@@ -72,7 +72,6 @@ import {
   type CableValidationResult,
 } from '../building/baseSimulation';
 import {
-  isWithinPrinterBuildRadius,
   PRINTER_BUILD_RADIUS,
   type PlacementCandidate,
   type TargetedPowerNode,
@@ -91,7 +90,11 @@ import {
   type SavedRoverState,
 } from '../vehicle/LunarRoverController';
 import { LunarAudioEngine } from '../audio/LunarAudioEngine';
-import { createStarshipBase } from '../world/StarshipBase';
+import {
+  createStarshipBase,
+  STARSHIP_INITIAL_CHARGE,
+  STARSHIP_NODE_ID,
+} from '../world/StarshipBase';
 import {
   ExplorationMapTracker,
   type ExplorationMapSnapshot,
@@ -313,6 +316,7 @@ export interface MoonSceneStats {
   lunarCycle: LunarCycleSnapshot;
   rover: RoverTelemetry;
   roverBuilt: boolean;
+  starterRobotDockUsed: boolean;
   inRover: boolean;
   nearRover: boolean;
   playTimeSec: number;
@@ -472,7 +476,11 @@ export async function createMoonScene(
     resourceSeed,
   );
   const building = new BaseBuildingManager(scene, shadowGen, worldSeed);
-  building.setStarshipAnchor(starship.terminalPosition, starship.groundY);
+  building.setStarshipAnchor(
+    starship.terminalPosition,
+    starship.groundY,
+    starship.terminalPositions,
+  );
   let rover: LunarRoverController | null = null;
   const audio = new LunarAudioEngine();
   const exploration = new ExplorationMapTracker(worldSeed, initialSave?.exploredCells ?? []);
@@ -536,14 +544,49 @@ export async function createMoonScene(
   let targetedPowerNode: TargetedPowerNode | null = null;
   let cableValidation: CableValidationResult | null = null;
 
-  let baseSim: BaseSimulationState = createEmptyBaseSimState();
+  let baseSim: BaseSimulationState = createEmptyBaseSimState(STARSHIP_INITIAL_CHARGE);
   let baseStoredEnergy = 0;
+  let batteryLevels: Record<string, number> = {
+    [STARSHIP_NODE_ID]: STARSHIP_INITIAL_CHARGE,
+  };
+  let starterRobotDockUsed = false;
+  const printerActiveUntil = new Map<string, number>();
   let lastLinkHash = '';
   let prevUnlockedTier: TechTier = 1;
 
   let lunarCyclePhase = initialSave?.lunarCyclePhase ?? INITIAL_LUNAR_CYCLE_PHASE;
   let cycleSnapshot: LunarCycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
   let inRover = false;
+
+  const getActivePrinterIds = (): string[] => {
+    const active: string[] = [];
+    for (const [id, until] of Array.from(printerActiveUntil.entries())) {
+      if (until > playTimeSec) {
+        active.push(id);
+      } else {
+        printerActiveUntil.delete(id);
+      }
+    }
+    return active;
+  };
+
+  const triggerNearestPrinterProduction = (x: number, z: number, durationSec: number) => {
+    const poweredSet = new Set(baseSim.poweredModuleIds);
+    let bestId: string | null = null;
+    let bestDist = PRINTER_BUILD_RADIUS + 0.5;
+    for (const mod of building.getRecords()) {
+      if (mod.kind !== 'printer_3d' || !poweredSet.has(mod.id)) continue;
+      const d = Math.hypot(mod.x - x, mod.z - z);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestId = mod.id;
+      }
+    }
+    if (bestId) {
+      const nextUntil = Math.max(printerActiveUntil.get(bestId) ?? 0, playTimeSec + durationSec);
+      printerActiveUntil.set(bestId, nextUntil);
+    }
+  };
 
   const applyCycleLighting = (anchorX: number, anchorY: number, anchorZ: number) => {
     sunDirection.set(
@@ -580,26 +623,38 @@ export async function createMoonScene(
     const hash = [
       baseSim.links.map((l) => `${l.id}:${l.powered ? 1 : 0}`).join(','),
       baseSim.poweredModuleIds.join(','),
+      baseSim.activePrinterIds.join(','),
       baseSim.totalModules,
     ].join('|');
     if (force || hash !== lastLinkHash) {
       lastLinkHash = hash;
-      building.syncConduitLinks(baseSim.links, baseSim.poweredModuleIds);
+      building.syncConduitLinks(
+        baseSim.links,
+        baseSim.poweredModuleIds,
+        baseSim.activePrinterIds,
+      );
     }
+    building.updateBatteryDisplays(baseSim.batteryStatuses);
   };
 
   const refreshBaseSimulationNow = (dtSec = 0) => {
     const p = player.getPosition();
+    const rPos = rover ? rover.getPosition() : null;
     baseSim = stepBaseSimulation({
       prevStoredEnergy: baseStoredEnergy,
+      prevBatteryLevels: batteryLevels,
       modules: building.getRecords(),
       cables: building.getCables(),
       playerX: p.x,
       playerZ: p.z,
+      roverX: rPos?.x,
+      roverZ: rPos?.z,
+      activePrinterIds: getActivePrinterIds(),
       dtSec,
       sunlightFactor: cycleSnapshot.sunlightFactor,
     });
     baseStoredEnergy = baseSim.storedEnergy;
+    batteryLevels = baseSim.batteryLevels;
     syncBaseConduits(false);
 
     if (baseSim.unlockedTechTier > prevUnlockedTier) {
@@ -638,9 +693,17 @@ export async function createMoonScene(
     inventory = { ...save.inventory };
     playTimeSec = save.playTimeSec;
     baseStoredEnergy = save.baseStoredEnergy ?? 0;
+    batteryLevels = save.batteryLevels
+      ? { ...save.batteryLevels }
+      : { [STARSHIP_NODE_ID]: STARSHIP_INITIAL_CHARGE };
+    starterRobotDockUsed =
+      save.starterRobotDockUsed ??
+      (save.placedModules ?? []).some((m) => m.kind === 'charging_dock');
+    printerActiveUntil.clear();
     resourceSeed = save.resourceSeed ?? save.worldSeed;
 
     const p = player.getPosition();
+    const rPos = rover ? rover.getPosition() : null;
     terrain.update(p.x, p.z, true);
     resources.setDepletedNodeIds(save.depletedNodeIds, p.x, p.z, resourceSeed);
     exploration.restoreCellKeys(save.exploredCells ?? []);
@@ -649,13 +712,19 @@ export async function createMoonScene(
     building.restoreCables(save.powerCables ?? []);
     baseSim = stepBaseSimulation({
       prevStoredEnergy: baseStoredEnergy,
+      prevBatteryLevels: save.batteryLevels ? batteryLevels : undefined,
       modules: building.getRecords(),
       cables: building.getCables(),
       playerX: p.x,
       playerZ: p.z,
+      roverX: rPos?.x,
+      roverZ: rPos?.z,
+      activePrinterIds: [],
       dtSec: 0,
       sunlightFactor: cycleSnapshot.sunlightFactor,
     });
+    baseStoredEnergy = baseSim.storedEnergy;
+    batteryLevels = baseSim.batteryLevels;
     prevUnlockedTier = baseSim.unlockedTechTier;
     syncBaseConduits(true);
     applyCycleLighting(p.x, p.y, p.z);
@@ -829,19 +898,27 @@ export async function createMoonScene(
       return false;
     }
 
-    const nextInv = deductModuleCost(inventory, buildPreview.kind);
-    if (!nextInv) {
-      callbacks.onNotice?.('Ressourcen fehlen.');
-      return false;
-    }
+    const isFreeStarterRobotDock =
+      buildPreview.kind === 'charging_dock' && !starterRobotDockUsed;
 
-    inventory = nextInv;
+    if (!isFreeStarterRobotDock) {
+      const nextInv = deductModuleCost(inventory, buildPreview.kind);
+      if (!nextInv) {
+        callbacks.onNotice?.('Ressourcen fehlen.');
+        return false;
+      }
+      inventory = nextInv;
+    }
 
     if (buildPreview.kind === 'lunar_rover') {
       spawnRoverAt(buildPreview.x, buildPreview.z, buildPreview.rotationY);
+      triggerNearestPrinterProduction(buildPreview.x, buildPreview.z, 8.0);
+      refreshBaseSimulationNow(0);
       audio.playBuildChime(false);
       setBuildMode(false);
-      callbacks.onNotice?.('Mond-Rover gefertigt! Gehe heran und drücke [V] zum Einsteigen.');
+      callbacks.onNotice?.(
+        'Mond-Rover gefertigt! Parke ihn zum Laden direkt auf der bestromten Rover-Ladestation.',
+      );
       return true;
     }
 
@@ -851,7 +928,16 @@ export async function createMoonScene(
       y: buildPreview.y,
       z: buildPreview.z,
       rotationY: buildPreview.rotationY,
+      ...(isFreeStarterRobotDock ? { isStarterFree: true } : {}),
     });
+
+    if (isFreeStarterRobotDock) {
+      starterRobotDockUsed = true;
+    } else if (buildPreview.kind !== 'printer_3d') {
+      const costUnits = Object.values(def.cost).reduce((sum, v) => sum + (v ?? 0), 0);
+      const printDuration = Math.min(8.5, 3.0 + costUnits * 0.35);
+      triggerNearestPrinterProduction(buildPreview.x, buildPreview.z, printDuration);
+    }
 
     refreshBaseSimulationNow(0);
     syncBaseConduits(true);
@@ -859,13 +945,17 @@ export async function createMoonScene(
 
     if (buildPreview.kind === 'printer_3d') {
       callbacks.onNotice?.(
-        `3D-Drucker platziert! Alle weiteren Elemente können nun im Umkreis von ${PRINTER_BUILD_RADIUS} m gebaut werden.`,
+        `3D-Drucker platziert! Verbinde ihn per Stromkabel [2] mit dem Starship oder Solar/Akku.`,
+      );
+    } else if (isFreeStarterRobotDock) {
+      callbacks.onNotice?.(
+        'Roboter-Ladestation (Startkit) aufgestellt — per Stromkabel [2] mit einem Starship-Port verbinden!',
       );
     } else {
       callbacks.onNotice?.(
         buildPreview.snappedToModuleId
-          ? `${def.name} angedockt — per Stromkabel verbinden!`
-          : `${def.name} errichtet — per Stromkabel verbinden!`,
+          ? `${def.name} gedruckt & angedockt — per Stromkabel verbinden!`
+          : `${def.name} gedruckt — per Stromkabel verbinden!`,
       );
     }
     return true;
@@ -879,42 +969,37 @@ export async function createMoonScene(
     const removed = building.removeModule(targetedModule.id);
     if (!removed) return false;
 
-    inventory = refundModuleCost(inventory, removed.kind);
+    if (removed.isStarterFree) {
+      starterRobotDockUsed = false;
+    } else {
+      inventory = refundModuleCost(inventory, removed.kind);
+    }
     for (let i = 0; i < attachedCables; i++) {
       inventory = refundModuleCost(inventory, 'power_cable');
     }
+    delete batteryLevels[removed.id];
+    printerActiveUntil.delete(removed.id);
     refreshBaseSimulationNow(0);
     syncBaseConduits(true);
     audio.playBuildChime(true);
 
-    callbacks.onNotice?.(`${MODULE_CATALOG[removed.kind].name} zurückgebaut (100 % erstattet).`);
+    callbacks.onNotice?.(
+      removed.isStarterFree
+        ? `${MODULE_CATALOG[removed.kind].name} (Startkit) abgebaut — erneut kostenlos aufstellbar.`
+        : `${MODULE_CATALOG[removed.kind].name} zurückgebaut (100 % erstattet).`,
+    );
     targetedModule = null;
     return true;
   };
 
-  const isCableWithinPrinterProximity = (fromId: string, toId: string): boolean => {
-    const records = building.getRecords();
-    const p = player.getPosition();
-    if (isWithinPrinterBuildRadius(p.x, p.z, records)) return true;
-    const fromPos = building.getTerminalPosition(fromId);
-    if (fromPos && isWithinPrinterBuildRadius(fromPos.x, fromPos.z, records)) return true;
-    const toPos = building.getTerminalPosition(toId);
-    if (toPos && isWithinPrinterBuildRadius(toPos.x, toPos.z, records)) return true;
-    return false;
-  };
-
   const triggerCableAction = (): boolean => {
     if (!cableMode || inRover) return false;
-    if (!baseSim.has3DPrinter) {
-      callbacks.onNotice?.('Zuerst 3D-Drucker platzieren, um Stromkabel zu verlegen.');
-      return false;
-    }
     if (!targetedPowerNode) {
       if (cableStartNodeId) {
         clearCableSelection();
         callbacks.onNotice?.('Stromkabel abgebrochen.');
       } else {
-        callbacks.onNotice?.('Ziele auf ein Modul oder den Starship-Stromverteiler.');
+        callbacks.onNotice?.('Ziele auf ein Modul oder einen Starship-Stromport.');
       }
       return false;
     }
@@ -952,13 +1037,6 @@ export async function createMoonScene(
       return true;
     }
 
-    if (!isCableWithinPrinterProximity(cableStartNodeId, targetedPowerNode.id)) {
-      callbacks.onNotice?.(
-        `Stromkabel können nur in direkter Nähe des 3D-Druckers (max. ${PRINTER_BUILD_RADIUS} m) verlegt werden.`,
-      );
-      return false;
-    }
-
     if (!canAffordModule(inventory, 'power_cable')) {
       callbacks.onNotice?.('Ressourcen fehlen (1 Erz für Stromkabel).');
       return false;
@@ -974,6 +1052,9 @@ export async function createMoonScene(
     if (nextInv) {
       inventory = nextInv;
     }
+
+    const pPos = player.getPosition();
+    triggerNearestPrinterProduction(pPos.x, pPos.z, 1.8);
 
     const startName = cableStartNodeName ?? 'Modul';
     const endName = targetedPowerNode.name;
@@ -1111,6 +1192,9 @@ export async function createMoonScene(
     inventory = createDefaultInventory();
     playTimeSec = 0;
     baseStoredEnergy = 0;
+    batteryLevels = { [STARSHIP_NODE_ID]: STARSHIP_INITIAL_CHARGE };
+    starterRobotDockUsed = false;
+    printerActiveUntil.clear();
     prevUnlockedTier = 1;
     selectedBuildTier = 1;
     selectedModuleKind = 'printer_3d';
@@ -1119,7 +1203,7 @@ export async function createMoonScene(
     setBuildMode(false);
     building.restoreModules([]);
     building.restoreCables([]);
-    baseSim = createEmptyBaseSimState();
+    baseSim = createEmptyBaseSimState(STARSHIP_INITIAL_CHARGE);
     syncBaseConduits(true);
 
     // Permadeath & fresh start: regenerate the entire lunar resource distribution
@@ -1171,6 +1255,8 @@ export async function createMoonScene(
       placedModules: building.getRecords(),
       powerCables: building.getCables(),
       baseStoredEnergy: Math.round(baseStoredEnergy * 100) / 100,
+      batteryLevels: { ...batteryLevels },
+      starterRobotDockUsed,
       lunarCyclePhase: Math.round(lunarCyclePhase * 10000) / 10000,
       rover: rover ? rover.getSaveState() : { ...DEFAULT_SAVED_ROVER },
       roverBuilt: rover !== null,
@@ -1245,23 +1331,20 @@ export async function createMoonScene(
       cycleSnapshot = evaluateLunarCycle(lunarCyclePhase);
     }
 
-    // Check whether built Rover sits near the 1:1 Starship or a powered base Charging Dock
-    const roverPosBefore = rover ? rover.getPosition() : null;
-    const roverNearPower = roverPosBefore
-      ? Math.hypot(roverPosBefore.x, roverPosBefore.z) <= 18 || baseSim.playerInBaseSupply
-      : false;
+    // Lunar Rover ONLY charges when parked directly on a powered Rover Charging Station
+    const roverOnDock = rover !== null && baseSim.roverOnChargingDock;
 
     if (!suit.incapacitated) {
       if (inRover && rover) {
-        rover.update(frameInput, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
+        rover.update(frameInput, dtSec, cycleSnapshot.sunlightFactor, roverOnDock);
         const rPos = rover.getPosition();
         player.syncToVehicle(rPos.x, rPos.y, rPos.z);
       } else {
         player.update(frameInput, dtSec, suit.power < 8);
-        rover?.update(null, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
+        rover?.update(null, dtSec, cycleSnapshot.sunlightFactor, roverOnDock);
       }
     } else {
-      rover?.update(null, dtSec, cycleSnapshot.sunlightFactor, roverNearPower);
+      rover?.update(null, dtSec, cycleSnapshot.sunlightFactor, roverOnDock);
     }
 
     const anchorPos = inRover && rover ? rover.getPosition() : player.getPosition();
@@ -1355,6 +1438,8 @@ export async function createMoonScene(
           canAfford: canAffordModule(inventory, selectedModuleKind),
           tierUnlocked: def.tier <= baseSim.unlockedTechTier,
           roverAlreadyBuilt: rover !== null,
+          poweredModuleIds: baseSim.poweredModuleIds,
+          starterRobotDockAvailable: !starterRobotDockUsed,
         });
 
         const aimedMod = building.findTargetedModule(player.camera.position, rayForward);
@@ -1543,6 +1628,7 @@ export async function createMoonScene(
         lunarCycle: cycleSnapshot,
         rover: rover ? rover.getTelemetry() : IDLE_ROVER_TELEMETRY,
         roverBuilt: rover !== null,
+        starterRobotDockUsed,
         inRover,
         nearRover: !inRover && rover !== null && rover.isNearPosition(pPos.x, pPos.z),
         playTimeSec: Math.round(playTimeSec),
